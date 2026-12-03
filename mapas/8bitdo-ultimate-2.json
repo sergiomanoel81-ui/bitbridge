@@ -1,0 +1,112 @@
+{
+  "botoes": {
+    "A": {
+      "tipo": "botao",
+      "i": 0
+    },
+    "B": {
+      "tipo": "botao",
+      "i": 1
+    },
+    "X": {
+      "tipo": "botao",
+      "i": 3
+    },
+    "Y": {
+      "tipo": "botao",
+      "i": 4
+    },
+    "LB": {
+      "tipo": "botao",
+      "i": 6
+    },
+    "RB": {
+      "tipo": "botao",
+      "i": 7
+    },
+    "BACK": {
+      "tipo": "botao",
+      "i": 10
+    },
+    "START": {
+      "tipo": "botao",
+      "i": 11
+    },
+    "LS": {
+      "tipo": "botao",
+      "i": 13
+    },
+    "RS": {
+      "tipo": "botao",
+      "i": 14
+    },
+    "UP": {
+      "tipo": "hat",
+      "i": 0,
+      "dir": [
+        0,
+        1
+      ]
+    },
+    "DOWN": {
+      "tipo": "hat",
+      "i": 0,
+      "dir": [
+        0,
+        -1
+      ]
+    },
+    "LEFT": {
+      "tipo": "hat",
+      "i": 0,
+      "dir": [
+        -1,
+        0
+      ]
+    },
+    "RIGHT": {
+      "tipo": "hat",
+      "i": 0,
+      "dir": [
+        1,
+        0
+      ]
+    }
+  },
+  "gatilhos": {
+    "LT": {
+      "tipo": "botao",
+      "i": 8
+    },
+    "RT": {
+      "tipo": "botao",
+      "i": 9
+    }
+  },
+  "eixos": {
+    "LX": {
+      "tipo": "eixo",
+      "i": 0,
+      "repouso": 0,
+      "sinal": 1
+    },
+    "LY": {
+      "tipo": "eixo",
+      "i": 1,
+      "repouso": 0,
+      "sinal": 1
+    },
+    "RX": {
+      "tipo": "eixo",
+      "i": 3,
+      "repouso": 0,
+      "sinal": 1
+    },
+    "RY": {
+      "tipo": "eixo",
+      "i": 4,
+      "repouso": 0,
+      "sinal": 1
+    }
+  }
+}

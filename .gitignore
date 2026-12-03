@@ -1,0 +1,6 @@
+# Configurações pessoais de cada PC (criadas pelo programa)
+config.json
+mapa.json
+erro.log
+*.teste
+__pycache__/

@@ -1,0 +1,134 @@
+# BitBridge
+
+**Faz o 8BitDo conectado por Bluetooth virar um controle de Xbox no Windows** — para jogos que só aceitam controle de Xbox (XInput), como *Resident Evil 7*.
+
+<p align="center"><img src="docs/janela.png" width="420" alt="Janela do BitBridge mostrando o controle ao vivo"></p>
+
+O mesmo programa tem dois jeitos de rodar:
+
+| | O que é | Quando usar |
+|---|---|---|
+| **BitBridge** (app) | Janela com o controle desenhado ao vivo, calibração e configurações | Primeira vez, conferir botões, mudar ajustes |
+| **BitBridge Daemon** (serviço) | Roda escondido, só com um ícone perto do relógio, e inicia junto com o Windows | No dia a dia: liga o PC, liga o controle e joga |
+
+---
+
+## Por que isso existe
+
+O **8BitDo Ultimate 2 Wireless** tem 3 formas de conectar no PC:
+
+- **Receptor 2.4G ou cabo USB** → o Windows vê um controle de Xbox. Funciona em tudo.
+- **Bluetooth** → o Windows vê um **controle genérico** (HID/DirectInput), o mesmo modo usado no Android.
+
+Muitos jogos atuais (RE7, por exemplo) só leem controle de Xbox (**XInput**) e simplesmente ignoram o controle genérico. Pior: no Bluetooth, alguns botões do 8BitDo mandam comandos do sistema (como "Início"), e o **jogo minimiza**.
+
+A Steam resolve isso com o *Steam Input*, mas só nos jogos dela e quando está configurada. O BitBridge resolve para **qualquer jogo**, mantendo o Bluetooth.
+
+## Como funciona
+
+```mermaid
+graph LR
+    A[8BitDo via Bluetooth<br/>controle genérico] -->|SDL / pygame lê<br/>botões e eixos| B[BitBridge]
+    B -->|traduz com o mapa<br/>do controle| C[ViGEmBus<br/>driver de controle virtual]
+    C --> D[Controle de Xbox 360 virtual]
+    D -->|XInput| E[Jogo<br/>ex.: Resident Evil 7]
+```
+
+1. Lê o 8BitDo pelo **SDL** (via `pygame`), em segundo plano — mesmo com o jogo em foco.
+2. Traduz botões, gatilhos, direcional e analógicos usando um **mapa** do controle.
+3. Alimenta um **controle de Xbox 360 virtual** criado pelo driver **ViGEmBus** (via `vgamepad`).
+4. O jogo enxerga um controle de Xbox comum, como "jogador 1".
+
+### Não atrapalha a Steam
+
+- O controle de Xbox virtual **só existe enquanto o 8BitDo está conectado**. Controle desligado = nada aparece pra Steam nem pros jogos.
+- **Lista de exceções:** se algum jogo da Steam já cuida do controle sozinho (e ficaria com o controle duplicado), abra o jogo, depois abra o BitBridge e clique em **"Adicionar &lt;jogo&gt;.exe"**. A partir daí, sempre que esse jogo estiver aberto o BitBridge se desliga sozinho e volta quando ele fecha.
+- **Pausa manual:** botão direito no ícone perto do relógio → *Pausar ponte*.
+
+O ícone muda de cor conforme o estado:
+🟢 ativo · 🟡 pausado · ⚪ sem controle · 🔴 erro
+
+## Recursos
+
+- Controle desenhado **ao vivo** mostrando exatamente o que o jogo recebe
+- **Mapa pronto** para o 8BitDo Ultimate 2 (vem da base pública [SDL_GameControllerDB](https://github.com/mdqinc/SDL_GameControllerDB)) — funciona sem calibrar
+- **Calibração guiada** para outros controles: o botão a apertar pisca no desenho
+- **Zona morta** dos analógicos ajustável
+- **Vibração** do jogo repassada ao controle (quando o controle aceita)
+- **Diagnóstico**: mostra se o Windows está vendo o controle de Xbox e como qual jogador
+- **Instância única**: abrir de novo só traz a janela pra frente (não cria um segundo controle)
+- **Inicia com o Windows** sem precisar de administrador
+
+## Requisitos
+
+- Windows 10 ou 11
+- [Python 3.10+](https://www.python.org/downloads/) (marque *"Add Python to PATH"* na instalação)
+- Driver **[ViGEmBus](https://github.com/nefarius/ViGEmBus/releases)** instalado
+  > O ViGEmBus foi descontinuado pelo autor em 2023, mas continua funcionando e é o mesmo driver usado por DS4Windows, XOutput e outros.
+
+## Instalação
+
+```powershell
+git clone https://github.com/sergiomanoel81-ui/bitbridge.git
+cd bitbridge
+python -m pip install -r requirements.txt
+```
+
+## Uso
+
+1. Pareie o 8BitDo com o Windows por **Bluetooth** (Configurações → Bluetooth e dispositivos).
+2. Abra **`BitBridge.bat`** (o app, com janela).
+   - Se for um **8BitDo Ultimate 2**, já sai funcionando.
+   - Outro controle: clique em **Calibrar botões** e siga a tela (Enter/"Pular este" pula o que o controle não tiver).
+3. Aperte uns botões e veja se acendem no lugar certo do desenho.
+4. Marque **"Iniciar junto com o Windows"** para virar o **BitBridge Daemon**.
+5. Abra o jogo. Se ele já estava aberto, **feche e abra de novo** — muitos jogos só procuram controle ao iniciar.
+
+Fechar a janela **não** desliga o BitBridge: ele continua perto do relógio. Para sair de vez: botão direito no ícone → **Sair**.
+
+| Arquivo | O que faz |
+|---|---|
+| `BitBridge.bat` | Abre o app com a janela |
+| `BitBridge Daemon.bat` | Abre só o ícone perto do relógio (modo serviço) |
+| `bitbridge.pyw` | O programa |
+| `mapas/` | Mapas prontos por controle |
+| `config.json` / `mapa.json` | Criados no seu PC: ajustes e calibração (não vão pro Git) |
+
+### Por que "serviço" e não um Serviço do Windows de verdade?
+
+Serviços do Windows rodam numa sessão isolada, sem acesso à área de trabalho do usuário — e de lá não dá pra ler controles Bluetooth/HID. Por isso o BitBridge Daemon inicia junto com o **login** (atalho na pasta *Inicializar* do usuário). Na prática dá o mesmo resultado: liga sozinho e fica invisível.
+
+## Limitações conhecidas
+
+- **Botão Home** (o do meio) ainda pode minimizar o jogo: no Bluetooth ele manda um comando direto pro Windows, antes de qualquer programa. Evite durante o jogo.
+- **Vibração** pode não funcionar no Bluetooth — depende do controle aceitar. A janela avisa quando não aceita.
+- **Gatilhos** do Ultimate 2 no Bluetooth são digitais (aperta/solta). Para a maioria dos jogos não faz diferença.
+
+## Solução de problemas
+
+| Problema | O que fazer |
+|---|---|
+| Aperto os botões e nada acende | Veja se o 8BitDo está conectado (o status mostra). Desligue e ligue o controle. |
+| O jogo não reage | Feche e abra o jogo de novo depois do BitBridge estar ativo (🟢). |
+| Controle duplicado num jogo da Steam | Adicione o jogo na lista de exceções. |
+| "Não consegui criar o controle de Xbox virtual" | Instale o [ViGEmBus](https://github.com/nefarius/ViGEmBus/releases) e reinicie o PC. |
+| Botões trocados | Clique em **Calibrar botões**. |
+| Qualquer outro erro | Veja o arquivo `erro.log` na pasta do programa. |
+
+## Adicionar mapa pronto para outro controle
+
+1. Calibre o controle pela janela (gera `mapa.json`).
+2. Copie para `mapas/<nome-do-controle>.json`.
+3. Em `bitbridge.pyw`, adicione em `MAPAS_PRONTOS` a chave `"<fabricante>:<produto>"` — os trechos `[8:12]` e `[16:20]` do GUID do SDL do controle.
+
+## Créditos
+
+- Ideias de interface inspiradas no [XOutput](https://github.com/csutorasa/XOutput) (hoje arquivado)
+- Mapa do 8BitDo Ultimate 2: [SDL_GameControllerDB](https://github.com/mdqinc/SDL_GameControllerDB)
+- Controle virtual: [ViGEmBus](https://github.com/nefarius/ViGEmBus) + [vgamepad](https://github.com/yannbouteiller/vgamepad)
+- Leitura do controle: [pygame](https://www.pygame.org/) / SDL
+- Ícone na bandeja: [pystray](https://github.com/moses-palmer/pystray)
+
+## Licença
+
+[MIT](LICENSE)
