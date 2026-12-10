@@ -40,6 +40,8 @@ PASTA = os.path.dirname(os.path.abspath(__file__))
 ARQ_MAPA = os.path.join(PASTA, "mapa.json")
 ARQ_CONF = os.path.join(PASTA, "config.json")
 ARQ_LOG = os.path.join(PASTA, "erro.log")
+ASSETS = os.path.join(PASTA, "assets")
+ARQ_ICO = os.path.join(ASSETS, "bitbridge.ico")
 # Mapas prontos por controle (fabricante+produto do GUID do SDL). Fonte: SDL_GameControllerDB.
 MAPAS_PRONTOS = {"c82d:1260": os.path.join(PASTA, "mapas", "8bitdo-ultimate-2.json")}
 ATALHO_INICIAR = os.path.join(
@@ -148,7 +150,7 @@ try:
     import pygame
     import pystray
     import vgamepad as vg
-    from PIL import Image, ImageDraw
+    from PIL import Image, ImageDraw, ImageTk
 except Exception:
     log_erro(traceback.format_exc())
     r = tk.Tk()
@@ -416,6 +418,7 @@ def iniciar_com_windows(ligar):
         f"$s.Arguments='\"{script}\" --segundo-plano';"
         f"$s.WorkingDirectory='{PASTA}';"
         f"$s.Description='BitBridge Daemon - 8BitDo para Xbox';"
+        f"$s.IconLocation='{ARQ_ICO}';"
         f"$s.Save()"
     )
     cod = base64.b64encode(ps.encode("utf-16-le")).decode()
@@ -973,17 +976,19 @@ CORES_ESTADO = {
 }
 
 
+_icone_base = None
+
+
 def imagem_icone(cor):
-    img = Image.new("RGBA", (64, 64), (0, 0, 0, 0))
-    d = ImageDraw.Draw(img)
-    d.rounded_rectangle((4, 16, 60, 50), radius=16, fill=cor)
-    d.ellipse((10, 40, 28, 60), fill=cor)
-    d.ellipse((36, 40, 54, 60), fill=cor)
-    escuro = "#1e1f24"
-    d.rectangle((14, 29, 26, 33), fill=escuro)
-    d.rectangle((18, 25, 22, 37), fill=escuro)
-    d.ellipse((40, 24, 46, 30), fill=escuro)
-    d.ellipse((46, 31, 52, 37), fill=escuro)
+    """Ícone perto do relógio: logo do BitBridge + bolinha com a cor do estado."""
+    global _icone_base
+    if _icone_base is None:
+        try:
+            _icone_base = Image.open(os.path.join(ASSETS, "icone_bandeja.png")).convert("RGBA").resize((64, 64))
+        except Exception:
+            _icone_base = Image.new("RGBA", (64, 64), "#202125")
+    img = _icone_base.copy()
+    ImageDraw.Draw(img).ellipse((37, 37, 63, 63), fill=cor, outline="#17181c", width=5)
     return img
 
 
@@ -991,12 +996,11 @@ def imagem_icone(cor):
 class ListaJogos:
     """Lista de executáveis guardada em conf[chave], com "Adicionar <último jogo>" e "Remover"."""
 
-    def __init__(self, janela, chave, titulo, texto_vazio):
+    def __init__(self, janela, chave, titulo, texto_vazio, pai):
         self.jan = janela
         self.chave = chave
         self.texto_vazio = texto_vazio
-        pai = janela.opcoes
-        ttk.Label(pai, text=titulo, style="Secao.TLabel", wraplength=470).pack(anchor="w", pady=(12, 4))
+        ttk.Label(pai, text=titulo, style="Secao.TLabel", wraplength=440).pack(anchor="w", pady=(14, 4))
         f = ttk.Frame(pai)
         f.pack(fill="x")
         self.lst = tk.Listbox(
@@ -1047,27 +1051,28 @@ class ListaJogos:
 class PainelExtras:
     """Botões extras (PL, PR, L4, R4): o que cada um faz + "Detectar"."""
 
-    def __init__(self, janela):
+    ONDE = {"PL": "traseiro esquerdo", "PR": "traseiro direito", "L4": "ombro extra esq.", "R4": "ombro extra dir."}
+
+    def __init__(self, janela, pai):
         self.jan = janela
-        pai = janela.opcoes
         cab = ttk.Frame(pai)
-        cab.pack(fill="x", pady=(12, 0))
-        ttk.Label(cab, text="Botões extras (atrás e nos ombros):", style="Secao.TLabel").pack(side="left")
-        ttk.Button(cab, text="Detectar", command=janela.p.pedir_extras.set).pack(side="right")
-        self.lbl = ttk.Label(pai, text="", style="Fraco.TLabel", wraplength=470)
-        self.lbl.pack(anchor="w")
+        cab.pack(fill="x")
+        ttk.Label(cab, text="O que cada botão extra faz", style="Secao.TLabel").pack(side="left")
+        ttk.Button(cab, text="Detectar botões", style="Acao.TButton", command=janela.p.pedir_extras.set).pack(side="right")
+        self.lbl = ttk.Label(pai, text="", style="Fraco.TLabel", wraplength=440)
+        self.lbl.pack(anchor="w", pady=(2, 0))
         g = ttk.Frame(pai)
-        g.pack(fill="x", pady=(4, 0))
+        g.pack(fill="x", pady=(10, 0))
+        g.columnconfigure(1, weight=1)
         rotulos = [t for _, t in ACOES_EXTRA]
         self.de_rotulo = {t: a for a, t in ACOES_EXTRA}
         self.vars = {}
         for n, (k, _) in enumerate(EXTRAS):
-            lin, col = divmod(n, 2)
-            ttk.Label(g, text=k, width=3, style="Secao.TLabel").grid(
-                row=lin, column=col * 2, sticky="w", padx=(0 if col == 0 else 14, 4), pady=2)
+            ttk.Label(g, text=k, width=3, style="Secao.TLabel").grid(row=n, column=0, sticky="w", pady=4)
+            ttk.Label(g, text=self.ONDE[k], style="Fraco.TLabel").grid(row=n, column=1, sticky="w")
             v = tk.StringVar(value=NOME_ACAO.get(self.extras().get(k, "nada"), "Nada"))
-            cb = ttk.Combobox(g, textvariable=v, values=rotulos, state="readonly", width=23)
-            cb.grid(row=lin, column=col * 2 + 1, sticky="w", pady=2)
+            cb = ttk.Combobox(g, textvariable=v, values=rotulos, state="readonly", width=30)
+            cb.grid(row=n, column=2, sticky="e", pady=4)
             cb.bind("<<ComboboxSelected>>", lambda e, k=k: self.mudou(k))
             self.vars[k] = v
         self.texto = None
@@ -1082,10 +1087,10 @@ class PainelExtras:
     def atualizar(self):
         achados = [k for k, _ in EXTRAS if k in self.jan.p.conf["extras_botao"]]
         if not achados:
-            t = "Clique em Detectar e aperte cada um quando pedir."
+            t = "Ainda não detectados: clique em Detectar botões e aperte cada um quando pedir."
         else:
-            t = f"Detectados: {', '.join(achados)}."
-        t += " Touchpad: só no modo PS."
+            t = f"Detectados: {', '.join(achados)} — acendem em roxo no desenho."
+        t += " Deslizar e touchpad só valem no modo PlayStation."
         if t != self.texto:
             self.texto = t
             self.lbl.configure(text=t)
@@ -1096,14 +1101,13 @@ class ListaModos:
 
     NOMES = {"xbox": "Xbox 360", "ds4": "PlayStation"}
 
-    def __init__(self, janela):
+    def __init__(self, janela, pai):
         self.jan = janela
-        pai = janela.opcoes
-        ttk.Label(pai, text="Modo salvo por jogo:", style="Secao.TLabel").pack(anchor="w", pady=(12, 0))
+        ttk.Label(pai, text="Modo salvo por jogo", style="Secao.TLabel").pack(anchor="w")
         ttk.Label(
             pai,
             text="No jogo: segure SELECT + START 2 s → troca Xbox ↔ PS (1 ou 2 bipes) e salva.",
-            style="Fraco.TLabel", wraplength=470,
+            style="Fraco.TLabel", wraplength=440,
         ).pack(anchor="w", pady=(0, 4))
         f = ttk.Frame(pai)
         f.pack(fill="x")
@@ -1155,18 +1159,27 @@ class ListaModos:
 
 
 class Janela:
-    COR_FUNDO = "#1e1f24"
-    COR_CORPO = "#2d2f36"
+    COR_FUNDO = "#17181c"
+    COR_CARTAO = "#202127"
+    COR_CAMPO = "#2a2c33"
+    COR_BOTAO = "#2f323a"
+    COR_BORDA = "#3a3d46"
     COR_APAGADO = "#4a4d57"
     COR_TEXTO = "#e8e8ea"
+    COR_FRACO = "#9a9ca5"
     COR_DESTAQUE = "#ffb020"
+    COR_ROXO = "#9b6dff"
     CORES = {"A": "#3fb950", "B": "#f85149", "X": "#4c8dff", "Y": "#e3b341"}
 
     def __init__(self, ponte, escondida):
         self.p = ponte
         self.r = tk.Tk()
-        self.r.title("BitBridge — 8BitDo → Xbox")
+        self.r.title("BitBridge")
         self.r.configure(bg=self.COR_FUNDO)
+        try:
+            self.r.iconbitmap(default=ARQ_ICO)
+        except Exception:
+            pass
         self.r.resizable(False, False)
         self.r.protocol("WM_DELETE_WINDOW", self.esconder)
         self.piscar = False
@@ -1191,177 +1204,244 @@ class Janela:
 
     # ------------------------------------------------------------ montagem
     def _montar(self):
+        F, C, T = self.COR_FUNDO, self.COR_CARTAO, self.COR_TEXTO
         st = ttk.Style()
         st.theme_use("clam")
-        st.configure("TFrame", background=self.COR_FUNDO)
-        st.configure("TLabel", background=self.COR_FUNDO, foreground=self.COR_TEXTO, font=("Segoe UI", 10))
-        st.configure("Titulo.TLabel", font=("Segoe UI Semibold", 13))
-        st.configure("Cal.TLabel", font=("Segoe UI Semibold", 14), foreground=self.COR_DESTAQUE)
-        st.configure("Fraco.TLabel", foreground="#9a9ca5", font=("Segoe UI", 9))
+        st.configure(
+            ".", background=C, foreground=T, font=("Segoe UI", 10), bordercolor=C, lightcolor=C, darkcolor=C,
+            troughcolor=self.COR_CAMPO, fieldbackground=self.COR_CAMPO, selectbackground="#4c8dff",
+            focuscolor=C, insertcolor=T,
+        )
+        st.configure("Fundo.TFrame", background=F)
+        st.configure("Marca.TLabel", background=F, font=("Segoe UI Semibold", 17))
+        st.configure("Status.TLabel", background=F, font=("Segoe UI Semibold", 10))
+        st.configure("CabFraco.TLabel", background=F, foreground=self.COR_FRACO, font=("Segoe UI", 9))
+        st.configure("Cal.TLabel", background=F, foreground=self.COR_DESTAQUE, font=("Segoe UI Semibold", 14))
+        st.configure("CalSub.TLabel", background=F, foreground=self.COR_FRACO, font=("Segoe UI", 9))
+        st.configure("Fraco.TLabel", foreground=self.COR_FRACO, font=("Segoe UI", 9))
         st.configure("Secao.TLabel", font=("Segoe UI Semibold", 10))
-        st.configure("TCheckbutton", background=self.COR_FUNDO, foreground=self.COR_TEXTO, font=("Segoe UI", 10))
-        st.map("TCheckbutton", background=[("active", self.COR_FUNDO)])
-        st.configure("TButton", font=("Segoe UI", 10), padding=(10, 4))
-        st.configure("Horizontal.TScale", background=self.COR_FUNDO)
-        st.map("TCombobox", fieldbackground=[("readonly", "#2a2c33")], foreground=[("readonly", self.COR_TEXTO)],
-               selectbackground=[("readonly", "#2a2c33")], selectforeground=[("readonly", self.COR_TEXTO)])
-        self.r.option_add("*TCombobox*Listbox.background", "#2a2c33")
-        self.r.option_add("*TCombobox*Listbox.foreground", self.COR_TEXTO)
+        for w in ("TCheckbutton", "TRadiobutton"):
+            st.configure(w, indicatorbackground=self.COR_CAMPO, indicatorforeground=self.COR_DESTAQUE,
+                         indicatorrelief="flat", padding=(0, 2))
+            st.map(w, background=[("active", C)], indicatorbackground=[("active", "#353842")])
+        st.configure("TButton", background=self.COR_BOTAO, foreground=T, bordercolor=self.COR_BORDA,
+                     lightcolor=self.COR_BOTAO, darkcolor=self.COR_BOTAO, padding=(12, 5))
+        st.map("TButton",
+               background=[("disabled", "#25272d"), ("pressed", "#454955"), ("active", "#3a3e48")],
+               lightcolor=[("active", "#3a3e48")], darkcolor=[("active", "#3a3e48")],
+               foreground=[("disabled", "#666a75")])
+        st.configure("Acao.TButton", background=self.COR_DESTAQUE, foreground="#1a1a1a", bordercolor=self.COR_DESTAQUE,
+                     lightcolor=self.COR_DESTAQUE, darkcolor=self.COR_DESTAQUE, font=("Segoe UI Semibold", 10))
+        st.map("Acao.TButton", background=[("pressed", "#e09a10"), ("active", "#ffc44d")],
+               lightcolor=[("active", "#ffc44d")], darkcolor=[("active", "#ffc44d")])
+        st.configure("Horizontal.TScale", background=self.COR_DESTAQUE, troughcolor=self.COR_CAMPO,
+                     bordercolor=self.COR_CAMPO, lightcolor=self.COR_CAMPO, darkcolor=self.COR_CAMPO,
+                     gripcount=0, sliderthickness=14, troughrelief="flat")
+        st.configure("TNotebook", background=F, borderwidth=0, tabmargins=(0, 0, 0, 0))
+        st.configure("TNotebook.Tab", background=F, foreground=self.COR_FRACO, padding=(16, 7), borderwidth=0,
+                     font=("Segoe UI Semibold", 10), lightcolor=F, bordercolor=F)
+        st.map("TNotebook.Tab", background=[("selected", C), ("active", "#1d1e23")],
+               foreground=[("selected", self.COR_DESTAQUE), ("active", T)],
+               lightcolor=[("selected", C)], bordercolor=[("selected", C)])
+        st.configure("TCombobox", arrowcolor=T, background=self.COR_BOTAO, bordercolor=self.COR_BORDA, padding=(6, 3))
+        st.map("TCombobox", fieldbackground=[("readonly", self.COR_CAMPO)], foreground=[("readonly", T)],
+               selectbackground=[("readonly", self.COR_CAMPO)], selectforeground=[("readonly", T)],
+               background=[("active", "#3a3e48")])
+        self.r.option_add("*TCombobox*Listbox.background", self.COR_CAMPO)
+        self.r.option_add("*TCombobox*Listbox.foreground", T)
         self.r.option_add("*TCombobox*Listbox.selectBackground", "#4c8dff")
 
-        f = ttk.Frame(self.r, padding=14)
-        f.pack(fill="both")
-        self.lbl_status = ttk.Label(f, text="", style="Titulo.TLabel", wraplength=470)
-        self.lbl_status.pack(anchor="w")
-        self.lbl_xinput = ttk.Label(f, text="", style="Fraco.TLabel", wraplength=470)
-        self.lbl_xinput.pack(anchor="w", pady=(2, 8))
+        raiz = ttk.Frame(self.r, style="Fundo.TFrame", padding=(16, 14, 16, 16))
+        raiz.pack(fill="both")
 
-        self.cv = tk.Canvas(f, width=460, height=270, bg=self.COR_FUNDO, highlightthickness=0)
-        self.cv.pack()
+        # Cabeçalho: logo + nome + estado
+        cab = ttk.Frame(raiz, style="Fundo.TFrame")
+        cab.pack(fill="x")
+        try:
+            self.img_logo = ImageTk.PhotoImage(
+                Image.open(os.path.join(ASSETS, "icone.png")).resize((54, 54), Image.LANCZOS))
+            tk.Label(cab, image=self.img_logo, bg=F, bd=0).pack(side="left", padx=(0, 12))
+        except Exception:
+            log_erro(traceback.format_exc())
+        col = ttk.Frame(cab, style="Fundo.TFrame")
+        col.pack(side="left", fill="x", expand=True)
+        ttk.Label(col, text="BitBridge", style="Marca.TLabel").pack(anchor="w")
+        lin = ttk.Frame(col, style="Fundo.TFrame")
+        lin.pack(anchor="w", fill="x")
+        self.cv_ponto = tk.Canvas(lin, width=12, height=12, bg=F, highlightthickness=0)
+        self.cv_ponto.pack(side="left", pady=(2, 0))
+        self.ponto = self.cv_ponto.create_oval(1, 1, 11, 11, fill=CORES_ESTADO["sem_controle"], outline="")
+        self.lbl_status = ttk.Label(lin, text="", style="Status.TLabel", wraplength=370)
+        self.lbl_status.pack(side="left", padx=(6, 0))
+        self.lbl_xinput = ttk.Label(raiz, text="", style="CabFraco.TLabel", wraplength=470)
+        self.lbl_xinput.pack(anchor="w", pady=(8, 0))
+
+        self.cv = tk.Canvas(raiz, width=480, height=340, bg=F, highlightthickness=0)
+        self.cv.pack(pady=(4, 0))
         self._desenhar_controle()
 
-        self.lbl_cal = ttk.Label(f, text="", style="Cal.TLabel", wraplength=460, justify="center")
-        self.lbl_cal.pack(pady=(6, 0))
-        self.lbl_cal_sub = ttk.Label(f, text="", style="Fraco.TLabel", wraplength=460, justify="center")
+        # Calibração / detecção (só aparece quando tem algo pra dizer)
+        self.caixa_cal = ttk.Frame(raiz, style="Fundo.TFrame")
+        self.lbl_cal = ttk.Label(self.caixa_cal, text="", style="Cal.TLabel", wraplength=470, justify="center")
+        self.lbl_cal.pack()
+        self.lbl_cal_sub = ttk.Label(self.caixa_cal, text="", style="CalSub.TLabel", wraplength=470, justify="center")
         self.lbl_cal_sub.pack()
-
-        self.botoes_cal = ttk.Frame(f)
+        self.botoes_cal = ttk.Frame(self.caixa_cal, style="Fundo.TFrame")
         ttk.Button(self.botoes_cal, text="Pular este", command=self.p.pular.set).pack(side="left", padx=4)
-        ttk.Button(self.botoes_cal, text="Cancelar calibração", command=self.p.cancelar.set).pack(side="left", padx=4)
+        ttk.Button(self.botoes_cal, text="Cancelar", command=self.p.cancelar.set).pack(side="left", padx=4)
 
-        self.opcoes = ttk.Frame(f)
+        # Abas
+        self.opcoes = ttk.Notebook(raiz)
         self.opcoes.pack(fill="x", pady=(10, 0))
-        linha = ttk.Frame(self.opcoes)
+        aba_aj = ttk.Frame(self.opcoes, padding=(16, 14))
+        aba_ex = ttk.Frame(self.opcoes, padding=(16, 14))
+        aba_jg = ttk.Frame(self.opcoes, padding=(16, 14))
+        self.opcoes.add(aba_aj, text="Ajustes")
+        self.opcoes.add(aba_ex, text="Botões extras")
+        self.opcoes.add(aba_jg, text="Jogos")
+
+        # --- Ajustes
+        linha = ttk.Frame(aba_aj)
         linha.pack(fill="x")
-        ttk.Label(linha, text="Zona morta dos analógicos:").pack(side="left")
+        ttk.Label(linha, text="Zona morta dos analógicos").pack(side="left")
         self.var_zm = tk.DoubleVar(value=self.p.conf["zona_morta"] * 100)
-        self.lbl_zm = ttk.Label(linha, text="", width=5)
-        ttk.Scale(linha, from_=0, to=30, variable=self.var_zm, length=180, command=self._mudou_zm).pack(
-            side="left", padx=8
-        )
-        self.lbl_zm.pack(side="left")
+        self.lbl_zm = ttk.Label(linha, text="", width=4, style="Secao.TLabel")
+        self.lbl_zm.pack(side="right")
+        tk.Scale(
+            linha, from_=0, to=30, variable=self.var_zm, length=170, command=self._mudou_zm, orient="horizontal",
+            showvalue=False, width=10, sliderlength=22, sliderrelief="flat", bd=0, highlightthickness=0,
+            bg=self.COR_DESTAQUE, activebackground="#ffc44d", troughcolor=self.COR_CAMPO,
+        ).pack(side="right", padx=8)
         self._mudou_zm()
 
-        linha_saida = ttk.Frame(self.opcoes)
-        linha_saida.pack(fill="x", pady=(8, 0))
-        ttk.Label(linha_saida, text="Modo geral:").pack(side="left")
+        linha_saida = ttk.Frame(aba_aj)
+        linha_saida.pack(fill="x", pady=(14, 0))
+        ttk.Label(linha_saida, text="Modo geral").pack(side="left")
         self.var_saida = tk.StringVar(value=self.p.conf.get("saida", "xbox"))
-        st = ttk.Style()
-        st.configure("TRadiobutton", background=self.COR_FUNDO, foreground=self.COR_TEXTO, font=("Segoe UI", 10))
-        st.map("TRadiobutton", background=[("active", self.COR_FUNDO)])
-        for valor, texto in (("xbox", "Xbox 360"), ("ds4", "PlayStation (DualShock 4)")):
+        for valor, texto in (("ds4", "PlayStation"), ("xbox", "Xbox 360")):
             ttk.Radiobutton(
                 linha_saida, text=texto, value=valor, variable=self.var_saida, command=self._mudou_saida,
-            ).pack(side="left", padx=(8, 0))
+            ).pack(side="right", padx=(12, 0))
         ttk.Label(
-            self.opcoes,
-            text="Vale para jogos sem modo salvo. No PlayStation, SELECT = clique do touchpad.",
-            style="Fraco.TLabel", wraplength=470,
-        ).pack(anchor="w")
+            aba_aj, text="Vale para jogos sem modo salvo. No PlayStation, SELECT = clique do touchpad.",
+            style="Fraco.TLabel", wraplength=440,
+        ).pack(anchor="w", pady=(2, 0))
 
         self.var_vib = tk.BooleanVar(value=self.p.conf["vibracao"])
         ttk.Checkbutton(
-            self.opcoes, text="Repassar vibração do jogo para o controle", variable=self.var_vib,
+            aba_aj, text="Repassar vibração do jogo para o controle", variable=self.var_vib,
             command=self._mudou_vib,
-        ).pack(anchor="w", pady=(6, 0))
+        ).pack(anchor="w", pady=(12, 0))
         self.var_iniciar = tk.BooleanVar(value=os.path.exists(ATALHO_INICIAR))
         ttk.Checkbutton(
-            self.opcoes, text="Iniciar junto com o Windows (escondida, perto do relógio)",
+            aba_aj, text="Iniciar junto com o Windows (escondida, perto do relógio)",
             variable=self.var_iniciar, command=self._mudou_iniciar,
-        ).pack(anchor="w", pady=(2, 0))
+        ).pack(anchor="w", pady=(4, 0))
 
-        self.painel_extras = PainelExtras(self)
-        self.lista_modos = ListaModos(self)
-        self.listas = [
-            ListaJogos(
-                self, "excecoes", "Jogos em que a ponte se desliga sozinha (a Steam cuida do controle):",
-                "(nenhum — a ponte fica ligada em todos os jogos)",
-            ),
-        ]
-
-        rod = ttk.Frame(self.opcoes)
-        rod.pack(fill="x", pady=(12, 0))
+        rod = ttk.Frame(aba_aj)
+        rod.pack(fill="x", pady=(16, 0))
         ttk.Button(rod, text="Calibrar botões", command=self.p.pedir_calibrar.set).pack(side="left")
         ttk.Label(
-            rod,
-            text="Fechar esta janela NÃO desliga a ponte: ela fica perto\n"
-                 "do relógio. Para sair: botão direito no ícone → Sair.",
+            rod, text="Fechar a janela NÃO desliga a ponte.\nPara sair: botão direito no ícone → Sair.",
             style="Fraco.TLabel", justify="right",
         ).pack(side="right")
 
+        # --- Botões extras
+        self.painel_extras = PainelExtras(self, aba_ex)
+
+        # --- Jogos
+        self.lista_modos = ListaModos(self, aba_jg)
+        self.listas = [
+            ListaJogos(
+                self, "excecoes", "Jogos em que a ponte se desliga sozinha (a Steam cuida do controle)",
+                "(nenhum — a ponte fica ligada em todos os jogos)", aba_jg,
+            ),
+        ]
+
+    # Posição do desenho do controle dentro do canvas
+    OX, OY = 20, 38
+
     def _desenhar_controle(self):
         c = self.cv
-        c.create_polygon(
-            70, 75, 160, 60, 300, 60, 390, 75, 430, 200, 410, 255, 360, 250, 310, 205,
-            150, 205, 100, 250, 50, 255, 30, 200,
-            smooth=True, fill=self.COR_CORPO, outline="#3a3d46", width=2,
-        )
-        self.it = {}
-        ap = self.COR_APAGADO
-        self.it["LT"] = c.create_rectangle(90, 8, 170, 24, outline=ap, width=2)
-        self.lt_bar = c.create_rectangle(90, 8, 90, 24, fill=self.COR_DESTAQUE, width=0)
-        self.it["RT"] = c.create_rectangle(290, 8, 370, 24, outline=ap, width=2)
-        self.rt_bar = c.create_rectangle(290, 8, 290, 24, fill=self.COR_DESTAQUE, width=0)
-        c.create_text(130, 16, text="LT", fill=self.COR_TEXTO, font=("Segoe UI", 8))
-        c.create_text(330, 16, text="RT", fill=self.COR_TEXTO, font=("Segoe UI", 8))
-        self.it["LB"] = c.create_rectangle(90, 32, 170, 48, fill=ap, outline=ap, width=2)
-        self.it["RB"] = c.create_rectangle(290, 32, 370, 48, fill=ap, outline=ap, width=2)
-        c.create_text(130, 40, text="LB", fill=self.COR_TEXTO, font=("Segoe UI", 8))
-        c.create_text(330, 40, text="RB", fill=self.COR_TEXTO, font=("Segoe UI", 8))
-        self.stick = {}
-        for lado, (cx, cy) in {"L": (120, 120), "R": (280, 180)}.items():
-            base = c.create_oval(cx - 30, cy - 30, cx + 30, cy + 30, fill="#24262c", outline=ap, width=2)
-            dot = c.create_oval(cx - 13, cy - 13, cx + 13, cy + 13, fill=ap, outline="")
-            self.stick[lado] = (cx, cy, base, dot)
-        self.it["LS"] = self.it["LX"] = self.it["LY"] = self.stick["L"][2]
-        self.it["RS"] = self.it["RX"] = self.it["RY"] = self.stick["R"][2]
-        cx, cy, t = 180, 180, 11
-        self.it["UP"] = c.create_rectangle(cx - t, cy - 3 * t, cx + t, cy - t, fill=ap, outline=ap, width=2)
-        self.it["DOWN"] = c.create_rectangle(cx - t, cy + t, cx + t, cy + 3 * t, fill=ap, outline=ap, width=2)
-        self.it["LEFT"] = c.create_rectangle(cx - 3 * t, cy - t, cx - t, cy + t, fill=ap, outline=ap, width=2)
-        self.it["RIGHT"] = c.create_rectangle(cx + t, cy - t, cx + 3 * t, cy + t, fill=ap, outline=ap, width=2)
-        cx, cy, d, r = 340, 120, 26, 13
-        for k, (x, y) in {"Y": (cx, cy - d), "A": (cx, cy + d), "X": (cx - d, cy), "B": (cx + d, cy)}.items():
-            self.it[k] = c.create_oval(x - r, y - r, x + r, y + r, fill=ap, outline=ap, width=2)
-            c.create_text(x, y, text=k, fill=self.COR_TEXTO, font=("Segoe UI Semibold", 10))
-        self.it["BACK"] = c.create_oval(195, 112, 215, 128, fill=ap, outline=ap, width=2)
-        self.it["START"] = c.create_oval(245, 112, 265, 128, fill=ap, outline=ap, width=2)
-        c.create_text(205, 138, text="select", fill="#9a9ca5", font=("Segoe UI", 7))
-        c.create_text(255, 138, text="start", fill="#9a9ca5", font=("Segoe UI", 7))
-        # Botões extras: L4/R4 ao lado dos ombros; PL/PR (traseiros) nas pegadas.
-        for k, (x0, y0, x1, y1) in {
-            "L4": (40, 32, 82, 48), "R4": (378, 32, 420, 48),
-            "PL": (62, 212, 104, 228), "PR": (356, 212, 398, 228),
-        }.items():
-            self.it[k] = c.create_rectangle(x0, y0, x1, y1, fill=ap, outline=ap, width=2)
-            c.create_text((x0 + x1) / 2, (y0 + y1) / 2, text=k, fill=self.COR_TEXTO, font=("Segoe UI", 8))
+        borda, campo = self.COR_BORDA, self.COR_CAMPO
+        self.it, self.luz, self.bolinha = {}, {}, {}
+
+        def chip(k, x0, y0, x1, y1):
+            self.it[k] = c.create_rectangle(x0, y0, x1, y1, fill=campo, outline=borda, width=2)
+            c.create_text((x0 + x1) / 2, (y0 + y1) / 2, text=k, fill=self.COR_TEXTO, font=("Segoe UI Semibold", 8))
+
+        # Gatilhos (barra que enche) e ombros extras
+        for k, x0 in (("LT", 79), ("RT", 303)):
+            self.it[k] = c.create_rectangle(x0, 8, x0 + 98, 26, fill=campo, outline=borda, width=2)
+            barra = c.create_rectangle(x0, 8, x0, 26, fill=self.COR_DESTAQUE, width=0)
+            c.create_text(x0 + 49, 17, text=k, fill=self.COR_TEXTO, font=("Segoe UI Semibold", 8))
+            setattr(self, "lt_bar" if k == "LT" else "rt_bar", barra)
+        chip("L4", 20, 8, 68, 26)
+        chip("R4", 412, 8, 460, 26)
+
+        try:
+            self.img_controle = ImageTk.PhotoImage(Image.open(os.path.join(ASSETS, "controle_janela.png")))
+            c.create_image(self.OX, self.OY, image=self.img_controle, anchor="nw")
+            pos = carregar(os.path.join(ASSETS, "luz", "posicoes.json"), {})
+            for k in ("A", "B", "X", "Y", "LB", "RB", "BACK", "START", "GUIDE", "LS", "RS",
+                      "UP", "DOWN", "LEFT", "RIGHT"):
+                m = Image.open(os.path.join(ASSETS, "luz", f"{k}.png")).convert("L")
+                alfa = m.point(lambda v: int(v * 0.9))
+                imgs = []
+                for cor in (self.CORES.get(k, self.COR_DESTAQUE), self.COR_DESTAQUE):
+                    im = Image.new("RGBA", m.size, cor)
+                    im.putalpha(alfa)
+                    imgs.append(ImageTk.PhotoImage(im))
+                x, y = pos[k]
+                item = c.create_image(self.OX + x, self.OY + y, image=imgs[0], anchor="nw", state="hidden")
+                self.luz[k] = (item, imgs[0], imgs[1])
+                if k in self.CORES:  # letra por cima do botão
+                    c.create_text(self.OX + x + m.width / 2, self.OY + y + m.height / 2, text=k,
+                                  fill="#e6e7ea", font=("Segoe UI Semibold", 9))
+            for k in ("LS", "RS"):
+                cx, cy = pos["centro_" + k]
+                dot = c.create_oval(0, 0, 0, 0, fill=self.COR_DESTAQUE, outline="#1a1a1a", width=2, state="hidden")
+                self.bolinha[k] = (dot, self.OX + cx, self.OY + cy)
+        except Exception:
+            log_erro(traceback.format_exc())
+            c.create_text(240, 170, text="(desenho do controle não encontrado na pasta assets)",
+                          fill=self.COR_FRACO, font=("Segoe UI", 9))
+
+        # Botões traseiros, embaixo das pegadas
+        chip("PL", 92, 312, 142, 330)
+        chip("PR", 338, 312, 388, 330)
 
     def _pintar(self, saida, destaque):
-        c, ap = self.cv, self.COR_APAGADO
+        c = self.cv
         bts = saida["botoes"]
-        for k, bit in BIT.items():
-            if k in ("LS", "RS"):
-                continue
-            on = bool(bts & bit)
-            c.itemconfigure(self.it[k], fill=self.CORES.get(k, "#c9ccd6") if on else ap, outline=ap, width=2)
-        for lado, (bx, by) in {"L": ("lx", "ly"), "R": ("rx", "ry")}.items():
-            cx, cy, base, dot = self.stick[lado]
-            x, y = cx + saida[bx] * 17, cy - saida[by] * 17
-            c.coords(dot, x - 13, y - 13, x + 13, y + 13)
-            clic = bts & BIT["LS" if lado == "L" else "RS"]
-            c.itemconfigure(base, fill="#5a6070" if clic else "#24262c", outline=ap, width=2)
-            c.itemconfigure(dot, fill="#c9ccd6" if (saida[bx] or saida[by]) else ap)
-        ext = saida.get("extras", ())
-        for k, _ in EXTRAS:
-            c.itemconfigure(self.it[k], fill="#9b6dff" if k in ext else ap, outline=ap, width=2)
-        c.coords(self.lt_bar, 90, 8, 90 + 80 * saida["lt"], 24)
-        c.coords(self.rt_bar, 290, 8, 290 + 80 * saida["rt"], 24)
+        alvo = {"LX": "LS", "LY": "LS", "RX": "RS", "RY": "RS"}.get(destaque, destaque)
+        for k, (item, img_on, img_alvo) in self.luz.items():
+            bit = GUIDE if k == "GUIDE" else BIT.get(k, 0)
+            if alvo == k:
+                c.itemconfigure(item, image=img_alvo, state="normal" if self.piscar else "hidden")
+            elif bts & bit:
+                c.itemconfigure(item, image=img_on, state="normal")
+            else:
+                c.itemconfigure(item, state="hidden")
+        for k, (bx, by) in {"LS": ("lx", "ly"), "RS": ("rx", "ry")}.items():
+            if k in self.bolinha:
+                dot, cx, cy = self.bolinha[k]
+                x, y = cx + saida[bx] * 15, cy - saida[by] * 15
+                c.coords(dot, x - 6, y - 6, x + 6, y + 6)
+                mexeu = abs(saida[bx]) > 0.02 or abs(saida[by]) > 0.02
+                c.itemconfigure(dot, state="normal" if mexeu else "hidden")
+        c.coords(self.lt_bar, 79, 8, 79 + 98 * saida["lt"], 26)
+        c.coords(self.rt_bar, 303, 8, 303 + 98 * saida["rt"], 26)
         c.itemconfigure(self.lt_bar, state="normal" if saida["lt"] > 0.01 else "hidden")
         c.itemconfigure(self.rt_bar, state="normal" if saida["rt"] > 0.01 else "hidden")
-        c.itemconfigure(self.it["LT"], outline=ap, width=2)
-        c.itemconfigure(self.it["RT"], outline=ap, width=2)
-        if destaque:
-            c.itemconfigure(self.it[destaque], outline=self.COR_DESTAQUE if self.piscar else "#7a5a10", width=4)
+        ext = saida.get("extras", ())
+        for k in ("LT", "RT", "L4", "R4", "PL", "PR"):
+            pisca = alvo == k and self.piscar
+            fill = self.COR_ROXO if k in ext else self.COR_CAMPO
+            if k in ("LT", "RT"):
+                c.itemconfigure(self.it[k], outline=self.COR_DESTAQUE if pisca else self.COR_BORDA)
+            else:
+                c.itemconfigure(self.it[k], fill=fill, outline=self.COR_DESTAQUE if pisca else self.COR_BORDA)
 
     # ------------------------------------------------------------ bandeja
     def _iniciar_bandeja(self):
@@ -1449,7 +1529,8 @@ class Janela:
             return
 
         self.piscar = int(time.time() * 3) % 2 == 0
-        self.lbl_status.configure(text=texto)
+        self.lbl_status.configure(text=texto.lstrip("●⚠ "))
+        self.cv_ponto.itemconfigure(self.ponto, fill=CORES_ESTADO[estado])
         if self.var_saida.get() != p.conf.get("saida", "xbox"):
             self.var_saida.set(p.conf.get("saida", "xbox"))  # mudou pelo menu do ícone
         if time.time() - self.ultimo_xinput > 1:
@@ -1477,7 +1558,9 @@ class Janela:
             chave, texto_cal, n, total = cal
             self.lbl_cal.configure(text=f"Aperte: {texto_cal}")
             self.lbl_cal_sub.configure(text=f"Passo {n} de {total}. O jogo não recebe nada enquanto calibra.")
-            self.botoes_cal.pack(pady=(6, 0))
+            self.botoes_cal.pack(pady=(8, 0))
+            if not self.caixa_cal.winfo_ismapped():
+                self.caixa_cal.pack(after=self.cv, fill="x", pady=(6, 0))
             self.opcoes.pack_forget()
             self._pintar(dict(SAIDA_NEUTRA), chave)
         else:
@@ -1489,6 +1572,10 @@ class Janela:
                 self.lbl_cal.configure(text="")
             self.lbl_cal_sub.configure(text="")
             self.botoes_cal.pack_forget()
+            if self.lbl_cal.cget("text") and not self.caixa_cal.winfo_ismapped():
+                self.caixa_cal.pack(after=self.cv, fill="x", pady=(6, 0))
+            elif not self.lbl_cal.cget("text") and self.caixa_cal.winfo_ismapped():
+                self.caixa_cal.pack_forget()
             if not self.opcoes.winfo_ismapped():
                 self.opcoes.pack(fill="x", pady=(10, 0))
             with p.lock:
@@ -1550,6 +1637,10 @@ class Janela:
 
 
 def main():
+    try:
+        ctypes.windll.shell32.SetCurrentProcessExplicitAppUserModelID("BitBridge.Daemon")
+    except Exception:
+        pass
     ponte = Ponte()
     ponte.start()
     Janela(ponte, escondida="--segundo-plano" in sys.argv).r.mainloop()

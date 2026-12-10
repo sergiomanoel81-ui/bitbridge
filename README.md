@@ -1,8 +1,10 @@
+<p align="center"><img src="docs/banner.png" alt="BitBridge — seu 8BitDo pelo Bluetooth vira controle de Xbox ou PlayStation no Windows"></p>
+
 # BitBridge
 
-**Faz o 8BitDo conectado por Bluetooth virar um controle de Xbox no Windows** — para jogos que só aceitam controle de Xbox (XInput), como *Resident Evil 7*.
+**Faz o 8BitDo conectado por Bluetooth virar um controle de Xbox ou de PlayStation no Windows** — para jogos que não reconhecem o 8BitDo sozinhos, como *Resident Evil 7* (Xbox) e *Ghost of Tsushima* (PlayStation).
 
-<p align="center"><img src="docs/janela.png" width="420" alt="Janela do BitBridge mostrando o controle ao vivo"></p>
+<p align="center"><img src="docs/janela.png" width="440" alt="Janela do BitBridge mostrando o controle ao vivo"></p>
 
 O mesmo programa tem dois jeitos de rodar:
 
@@ -88,6 +90,21 @@ O ícone muda de cor conforme o estado:
 - **Instância única**: abrir de novo só traz a janela pra frente (não cria um segundo controle)
 - **Inicia com o Windows** sem precisar de administrador
 
+## Controles compatíveis
+
+| Controle | Funciona? | Observação |
+|---|---|---|
+| **8BitDo Ultimate 2** | ✅ | Mapa pronto: funciona sem calibrar |
+| **Outros 8BitDo** | ✅ | Calibração guiada na primeira vez (uns 2 minutos, fica salva) |
+| **Controles genéricos** (USB Gamepad, marcas chinesas, por cabo ou Bluetooth) | ✅ | Calibração guiada na primeira vez |
+| **Switch Pro Controller** e outros que o Windows vê como controle genérico | ✅ | Calibração guiada na primeira vez |
+| **Controle de Xbox** original | ➖ | Não precisa: o Windows já vê ele como Xbox. O BitBridge ignora controles da Microsoft de propósito (é como ele evita ler o próprio controle virtual) |
+| **DualShock 4 / DualSense** originais | ❌ | Ignorados pelo mesmo motivo (o modo PlayStation cria um DualShock virtual). Para eles, use o [DS4Windows](https://github.com/Ryochan7/DS4Windows) |
+
+- **Um controle por vez:** com vários ligados, o BitBridge usa o 8BitDo; sem 8BitDo, o primeiro que o Windows listar.
+- **Botões extras** (traseiros, L4/R4 e afins) funcionam em qualquer controle que mande esses botões pro Windows: é só usar **Detectar botões** na aba *Botões extras*.
+- Funcionou com um controle que não está na lista? Dá pra transformar a calibração em mapa pronto — veja [Adicionar mapa pronto para outro controle](#adicionar-mapa-pronto-para-outro-controle).
+
 ## Requisitos
 
 - Windows 10 ou 11
@@ -132,6 +149,7 @@ Serviços do Windows rodam numa sessão isolada, sem acesso à área de trabalho
 - **Botão Home** (o do meio) ainda pode minimizar o jogo: no Bluetooth ele manda um comando direto pro Windows, antes de qualquer programa. Evite durante o jogo.
 - **Vibração** pode não funcionar no Bluetooth — depende do controle aceitar. A janela avisa quando não aceita.
 - **Gatilhos** do Ultimate 2 no Bluetooth são digitais (aperta/solta). Para a maioria dos jogos não faz diferença.
+- **Um controle por vez** e sem suporte a DualShock 4 / DualSense originais (veja [Controles compatíveis](#controles-compatíveis)).
 
 ## Solução de problemas
 
