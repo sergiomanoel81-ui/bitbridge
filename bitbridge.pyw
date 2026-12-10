@@ -229,7 +229,68 @@ class PadDS4(_Fechavel, vg.VDS4Gamepad):
         (-1, -1): H.DS4_BUTTON_DPAD_NORTHWEST,
     }
 
+    # Deslizar no touchpad (1920 x 943): direção do dedo e duração do gesto.
+    DESLIZES = {"deslizar_cima": (0, -1), "deslizar_baixo": (0, 1), "deslizar_esq": (-1, 0), "deslizar_dir": (1, 0)}
+    DURACAO_DESLIZE = 0.25
+
+    def __init__(self):
+        super().__init__()
+        self._gesto = None  # ((dx, dy), início)
+        self._soltar = False  # falta mandar o "dedo levantou"
+        self._dedo = 0  # número do toque (o DS4 muda a cada dedo novo)
+        self._pacote = 0
+        self._ts = 0
+        self._xy = (960, 471)
+        self._estendido = True  # relatório completo (com toque); False se o driver não aceitar
+
+    def deslizar(self, acao):
+        self._dedo = (self._dedo + 1) & 0x7F
+        self._gesto = (self.DESLIZES[acao], time.time())
+
+    def em_gesto(self):
+        return self._gesto is not None or self._soltar
+
+    def _toque(self, r):
+        r.bTouchPacketsN = 1
+        t = r.sCurrentTouch
+        self._pacote = (self._pacote + 1) & 0xFF
+        t.bPacketCounter = _byte(self._pacote)
+        t.bIsUpTrackingNum2 = _byte(0x80)
+        encostado = False
+        if self._gesto:
+            (dx, dy), t0 = self._gesto
+            f = min(1.0, (time.time() - t0) / self.DURACAO_DESLIZE)
+            self._xy = (int(960 + dx * (f - 0.5) * 1200), int(471 + dy * (f - 0.5) * 640))
+            encostado = True
+            if f >= 1.0:
+                self._gesto = None
+                self._soltar = True
+        else:
+            self._soltar = False
+        x, y = self._xy
+        t.bIsUpTrackingNum1 = _byte(self._dedo if encostado else 0x80 | self._dedo)
+        for i, v in enumerate((x & 0xFF, ((x >> 8) & 0x0F) | ((y & 0x0F) << 4), (y >> 4) & 0xFF)):
+            t.bTouchData1[i] = _byte(v)
+
     def enviar(self, out):
+        if self._estendido:
+            rep = self.get_default_extended_report()
+            self._preencher(rep.Report, out)
+            self._ts = (self._ts + 188) & 0xFFFF
+            rep.Report.wTimestamp = self._ts
+            self._toque(rep.Report)
+            try:
+                self.update_from_extended_report(rep)
+                return
+            except Exception:
+                self._estendido = False  # ViGEmBus antigo: segue sem toque
+                log_erro("DS4: relatório estendido não aceito; deslizar no touchpad desligado")
+        r = _vapi.DS4_REPORT()
+        _vapi.DS4_REPORT_INIT(r)
+        self._preencher(r, out)
+        self.update_from_report(r)
+
+    def _preencher(self, r, out):
         b = out["botoes"]
         w = 0
         for chave, bit_ds4 in self.DE_XBOX.items():
@@ -242,11 +303,13 @@ class PadDS4(_Fechavel, vg.VDS4Gamepad):
         dx = (1 if b & BIT["RIGHT"] else 0) - (1 if b & BIT["LEFT"] else 0)
         dy = (1 if b & BIT["DOWN"] else 0) - (1 if b & BIT["UP"] else 0)
         w |= int(self.HAT[(dx, dy)])
-        r = _vapi.DS4_REPORT()
-        _vapi.DS4_REPORT_INIT(r)
         r.wButtons = w
         # SELECT vira clique do touchpad: no PS4 é o que abre mapa/menus (ex.: Ghost of Tsushima).
-        r.bSpecial = int(_vapi.DS4_SPECIAL_BUTTONS.DS4_SPECIAL_BUTTON_TOUCHPAD) if b & BIT["BACK"] else 0
+        esp = _vapi.DS4_SPECIAL_BUTTONS
+        r.bSpecial = (
+            (int(esp.DS4_SPECIAL_BUTTON_TOUCHPAD) if (b & BIT["BACK"] or out.get("touch")) else 0)
+            | (int(esp.DS4_SPECIAL_BUTTON_PS) if b & GUIDE else 0)
+        )
         r.bTriggerL = _byte(out["lt"] * 255)
         r.bTriggerR = _byte(out["rt"] * 255)
         # DS4: 0 = esquerda/cima, 255 = direita/baixo. No "out", Y positivo = cima.
@@ -254,7 +317,6 @@ class PadDS4(_Fechavel, vg.VDS4Gamepad):
         r.bThumbLY = _byte(128 - out["ly"] * 127.5)
         r.bThumbRX = _byte(128 + out["rx"] * 127.5)
         r.bThumbRY = _byte(128 - out["ry"] * 127.5)
-        self.update_from_report(r)
 
     def reset(self):
         self.enviar(dict(SAIDA_NEUTRA))
@@ -292,14 +354,39 @@ ITENS = [
     ("RY", "analógico DIREITO para BAIXO e solte", "eixo", None),
 ]
 BIT = {k: int(b) for k, _, t, b in ITENS if t == "botao"}
+GUIDE = int(B.XUSB_GAMEPAD_GUIDE)  # botão do meio (Xbox) / PS (DualShock 4)
+# Botões extras do 8BitDo Ultimate 2: chave, nome. O índice de cada um é detectado
+# pelo botão "Detectar" (fica em conf["extras_botao"]).
+EXTRAS = [
+    ("PL", "botão TRASEIRO esquerdo (PL)"), ("PR", "botão TRASEIRO direito (PR)"),
+    ("L4", "ombro EXTRA esquerdo (L4)"), ("R4", "ombro EXTRA direito (R4)"),
+]
+# O que cada botão extra faz. Deslizar e touchpad só existem no modo PlayStation.
+ACOES_EXTRA = [
+    ("nada", "Nada"),
+    ("deslizar_analogico", "Segurar + analóg. dir. = deslizar"),
+    ("deslizar_cima", "Deslizar touchpad ↑"), ("deslizar_baixo", "Deslizar touchpad ↓"),
+    ("deslizar_esq", "Deslizar touchpad ←"), ("deslizar_dir", "Deslizar touchpad →"),
+    ("touchpad", "Clique do touchpad"), ("PS", "Botão PS / Xbox (meio)"),
+    ("A", "Igual ao A"), ("B", "Igual ao B"), ("X", "Igual ao X"), ("Y", "Igual ao Y"),
+    ("LB", "Igual ao LB"), ("RB", "Igual ao RB"),
+    ("LS", "Afundar analógico esq."), ("RS", "Afundar analógico dir."),
+]
+NOME_ACAO = dict(ACOES_EXTRA)
 CONF_PADRAO = {
     "zona_morta": 0.10, "vibracao": True, "excecoes": [], "saida": "xbox",
     # Modo lembrado por jogo (exe -> "xbox" | "ds4"). Preenchido pelo atalho SELECT+START.
     # Ghost of Tsushima: lê Xbox pela Steam e desliga o XInput sem ela; PlayStation ele lê sozinho.
     "modo_por_jogo": {"ghostoftsushima.exe": "ds4"},
+    # Botões extras -> ação (ver ACOES_EXTRA). Ghost of Tsushima: deslizar ↑ = vento guia.
+    "extras": {"PL": "deslizar_analogico", "PR": "deslizar_baixo", "L4": "deslizar_esq", "R4": "deslizar_dir"},
+    "extras_botao": {},  # botão extra -> índice do botão no 8BitDo (detectado)
 }
 SEGURAR_ATALHO = 2.0  # segundos segurando SELECT + START para trocar o modo
-SAIDA_NEUTRA = {"botoes": 0, "lt": 0.0, "rt": 0.0, "lx": 0.0, "ly": 0.0, "rx": 0.0, "ry": 0.0}
+SAIDA_NEUTRA = {
+    "botoes": 0, "lt": 0.0, "rt": 0.0, "lx": 0.0, "ly": 0.0, "rx": 0.0, "ry": 0.0,
+    "extras": (), "touch": False,  # botões extras apertados; clique do touchpad
+}
 
 
 def carregar(arq, padrao):
@@ -366,6 +453,12 @@ class Ponte(threading.Thread):
         self.lock = threading.Lock()
         self.parar = threading.Event()
         self.pedir_calibrar = threading.Event()
+        self.pedir_extras = threading.Event()  # "Detectar" botões extras
+        self._extras_antes = ()
+        # "Segurar + analógico = deslizar": segurando? já deslizou? analógico voltou ao centro?
+        self._desl_segurando = False
+        self._desl_usou = False
+        self._desl_armado = True
         self.pular = threading.Event()
         self.cancelar = threading.Event()
         self.mapa = carregar(ARQ_MAPA, None)
@@ -374,6 +467,8 @@ class Ponte(threading.Thread):
         self.conf["modo_por_jogo"] = dict(self.conf.get("modo_por_jogo") or {})
         for e in self.conf.pop("jogos_ps", []) or []:
             self.conf["modo_por_jogo"].setdefault(e.lower(), "ds4")
+        self.conf["extras"] = {**CONF_PADRAO["extras"], **(self.conf.get("extras") or {})}
+        self.conf["extras_botao"] = dict(self.conf.get("extras_botao") or {})
         self.pad = None
         self.j = None
         self.pausa_manual = False
@@ -440,6 +535,36 @@ class Ponte(threading.Thread):
             self._trocar_modo()
         out = dict(out)
         out["botoes"] &= ~combo
+        return out
+
+    def _deslizar_com_analogico(self, out):
+        """Botão extra com "Segurar + analógico dir. = deslizar" (só no modo PlayStation):
+        segurando, cada empurrão do analógico direito desliza no touchpad pra aquele lado
+        (a câmera não mexe). Só um toque, sem mexer o analógico = deslizar pra cima."""
+        if self.pad is None or self.pad.tipo != "ds4":
+            self._desl_segurando = False
+            return out
+        segurando = any(self.conf["extras"].get(k) == "deslizar_analogico" for k in out["extras"])
+        if not segurando:
+            if self._desl_segurando and not self._desl_usou:
+                self.pad.deslizar("deslizar_cima")  # só tocou: vento guia no Ghost of Tsushima
+            self._desl_segurando = self._desl_usou = False
+            self._desl_armado = True
+            return out
+        self._desl_segurando = True
+        rx, ry = out["rx"], out["ry"]  # ry positivo = cima
+        forca = max(abs(rx), abs(ry))
+        if forca < 0.3:
+            self._desl_armado = True
+        elif forca > 0.7 and self._desl_armado:
+            self._desl_armado = False
+            self._desl_usou = True
+            if abs(rx) > abs(ry):
+                self.pad.deslizar("deslizar_dir" if rx > 0 else "deslizar_esq")
+            else:
+                self.pad.deslizar("deslizar_cima" if ry > 0 else "deslizar_baixo")
+        out = dict(out)
+        out["rx"] = out["ry"] = 0.0
         return out
 
     def _trocar_modo(self):
@@ -557,6 +682,11 @@ class Ponte(threading.Thread):
             if self.j is None:
                 continue
 
+            if self.pedir_extras.is_set() and self.mapa:
+                self.pedir_extras.clear()
+                self._detectar_extras()
+                ultimo = None
+                continue
             if self.pedir_calibrar.is_set() or not self.mapa:
                 self.pedir_calibrar.clear()
                 self._calibrar()
@@ -583,9 +713,22 @@ class Ponte(threading.Thread):
                 time.sleep(0.01)
                 continue
             out = self._checar_atalho(out)
+            out = self._deslizar_com_analogico(out)
+            # Botão extra com "deslizar": começa o gesto quando ele é apertado.
+            novos = [k for k in out["extras"] if k not in self._extras_antes]
+            self._extras_antes = out["extras"]
+            for k in novos:
+                acao = self.conf["extras"].get(k)
+                if self.pad.tipo == "ds4" and acao in PadDS4.DESLIZES:
+                    self.pad.deslizar(acao)
             # O DualShock virtual não guarda o estado pra quem começa a ler depois
             # (ex.: o jogo abrindo): reenvia a cada 100 ms mesmo sem mudança.
-            reenviar = self.pad.tipo == "ds4" and time.time() - ultimo_envio > 0.1
+            # Durante um deslize no touchpad, manda o dedo andando a cada 10 ms.
+            if self.pad.tipo == "ds4":
+                intervalo = 0.01 if self.pad.em_gesto() else 0.1
+                reenviar = time.time() - ultimo_envio > intervalo
+            else:
+                reenviar = False
             if out != ultimo or reenviar:
                 self.pad.enviar(out)
                 ultimo_envio = time.time()
@@ -669,6 +812,20 @@ class Ponte(threading.Thread):
         for k, f in m["botoes"].items():
             if self._ativo(f, s):
                 botoes |= BIT[k]
+        # Botões extras: cada um faz a ação escolhida na janela.
+        extras, touch = [], False
+        for k, _ in EXTRAS:
+            i = self.conf["extras_botao"].get(k)
+            if i is None or i >= len(s["buttons"]) or not s["buttons"][i]:
+                continue
+            extras.append(k)
+            acao = self.conf["extras"].get(k, "nada")
+            if acao in BIT:
+                botoes |= BIT[acao]
+            elif acao == "PS":
+                botoes |= GUIDE
+            elif acao == "touchpad":
+                touch = True
         g, e = m["gatilhos"], m["eixos"]
         zm = float(self.conf.get("zona_morta", 0.10))
         # SDL: "para baixo" é positivo; Xbox: "para cima" é positivo.
@@ -680,6 +837,7 @@ class Ponte(threading.Thread):
             "ly": round(-self._eixo(e.get("LY"), s, zm), 3),
             "rx": round(self._eixo(e.get("RX"), s, zm), 3),
             "ry": round(-self._eixo(e.get("RY"), s, zm), 3),
+            "extras": tuple(extras), "touch": touch,
         }
 
     # ------------------------------------------------------------ calibração
@@ -705,6 +863,32 @@ class Ponte(threading.Thread):
         self.calibrando = None
         self.mapa = mapa
         salvar(ARQ_MAPA, mapa)
+
+    def _detectar_extras(self):
+        """Pede pra apertar cada botão extra e guarda o índice dele (Pular = não tem/não usa)."""
+        self.neutro()
+        self.cancelar.clear()
+        time.sleep(0.3)
+        repouso = self.ler()
+        usados = {f["i"] for f in self.mapa.get("botoes", {}).values() if f.get("tipo") == "botao"}
+        achados = {}
+        for n, (k, texto) in enumerate(EXTRAS, 1):
+            self.calibrando = (k, texto, n, len(EXTRAS))
+            self.pular.clear()
+            while True:
+                f = self._capturar("botao", repouso)
+                if f is None or (f["tipo"] == "botao" and f["i"] not in usados and f["i"] not in achados.values()):
+                    break
+                self._esperar_soltar(repouso)  # apertou um botão que já é outro: ignora e espera de novo
+            if self.cancelar.is_set() or self.j is None:
+                self.calibrando = None
+                return
+            if f:
+                achados[k] = f["i"]
+            self._esperar_soltar(repouso)
+        self.calibrando = None
+        self.conf["extras_botao"] = achados
+        salvar(ARQ_CONF, self.conf)
 
     def _capturar(self, tipo, base):
         aceita_botao = tipo in ("botao", "gatilho")
@@ -860,6 +1044,53 @@ class ListaJogos:
         )
 
 
+class PainelExtras:
+    """Botões extras (PL, PR, L4, R4): o que cada um faz + "Detectar"."""
+
+    def __init__(self, janela):
+        self.jan = janela
+        pai = janela.opcoes
+        cab = ttk.Frame(pai)
+        cab.pack(fill="x", pady=(12, 0))
+        ttk.Label(cab, text="Botões extras (atrás e nos ombros):", style="Secao.TLabel").pack(side="left")
+        ttk.Button(cab, text="Detectar", command=janela.p.pedir_extras.set).pack(side="right")
+        self.lbl = ttk.Label(pai, text="", style="Fraco.TLabel", wraplength=470)
+        self.lbl.pack(anchor="w")
+        g = ttk.Frame(pai)
+        g.pack(fill="x", pady=(4, 0))
+        rotulos = [t for _, t in ACOES_EXTRA]
+        self.de_rotulo = {t: a for a, t in ACOES_EXTRA}
+        self.vars = {}
+        for n, (k, _) in enumerate(EXTRAS):
+            lin, col = divmod(n, 2)
+            ttk.Label(g, text=k, width=3, style="Secao.TLabel").grid(
+                row=lin, column=col * 2, sticky="w", padx=(0 if col == 0 else 14, 4), pady=2)
+            v = tk.StringVar(value=NOME_ACAO.get(self.extras().get(k, "nada"), "Nada"))
+            cb = ttk.Combobox(g, textvariable=v, values=rotulos, state="readonly", width=23)
+            cb.grid(row=lin, column=col * 2 + 1, sticky="w", pady=2)
+            cb.bind("<<ComboboxSelected>>", lambda e, k=k: self.mudou(k))
+            self.vars[k] = v
+        self.texto = None
+
+    def extras(self):
+        return self.jan.p.conf["extras"]
+
+    def mudou(self, k):
+        self.extras()[k] = self.de_rotulo.get(self.vars[k].get(), "nada")
+        salvar(ARQ_CONF, self.jan.p.conf)
+
+    def atualizar(self):
+        achados = [k for k, _ in EXTRAS if k in self.jan.p.conf["extras_botao"]]
+        if not achados:
+            t = "Clique em Detectar e aperte cada um quando pedir."
+        else:
+            t = f"Detectados: {', '.join(achados)}."
+        t += " Touchpad: só no modo PS."
+        if t != self.texto:
+            self.texto = t
+            self.lbl.configure(text=t)
+
+
 class ListaModos:
     """Mostra conf["modo_por_jogo"] (exe -> modo), com "Trocar modo" e "Esquecer"."""
 
@@ -871,14 +1102,13 @@ class ListaModos:
         ttk.Label(pai, text="Modo salvo por jogo:", style="Secao.TLabel").pack(anchor="w", pady=(12, 0))
         ttk.Label(
             pai,
-            text="No jogo, segure SELECT + START por 2 s para trocar Xbox ↔ PlayStation "
-                 "(1 bipe = Xbox, 2 bipes = PlayStation). Fica salvo para aquele jogo.",
+            text="No jogo: segure SELECT + START 2 s → troca Xbox ↔ PS (1 ou 2 bipes) e salva.",
             style="Fraco.TLabel", wraplength=470,
         ).pack(anchor="w", pady=(0, 4))
         f = ttk.Frame(pai)
         f.pack(fill="x")
         self.lst = tk.Listbox(
-            f, height=3, bg="#2a2c33", fg=janela.COR_TEXTO, selectbackground="#4c8dff",
+            f, height=2, bg="#2a2c33", fg=janela.COR_TEXTO, selectbackground="#4c8dff",
             highlightthickness=0, borderwidth=0, font=("Segoe UI", 10), activestyle="none",
         )
         self.lst.pack(side="left", fill="x", expand=True)
@@ -950,6 +1180,9 @@ class Janela:
         self.estado_icone = None
 
         self._montar()
+        # Abre no topo da tela (centralizada): a janela é alta e não pode ficar atrás da barra de tarefas.
+        self.r.update_idletasks()
+        self.r.geometry(f"+{max(0, (self.r.winfo_screenwidth() - self.r.winfo_reqwidth()) // 2)}+0")
         self._iniciar_bandeja()
         threading.Thread(target=self._esperar_pedido_mostrar, daemon=True).start()
         if escondida:
@@ -970,6 +1203,11 @@ class Janela:
         st.map("TCheckbutton", background=[("active", self.COR_FUNDO)])
         st.configure("TButton", font=("Segoe UI", 10), padding=(10, 4))
         st.configure("Horizontal.TScale", background=self.COR_FUNDO)
+        st.map("TCombobox", fieldbackground=[("readonly", "#2a2c33")], foreground=[("readonly", self.COR_TEXTO)],
+               selectbackground=[("readonly", "#2a2c33")], selectforeground=[("readonly", self.COR_TEXTO)])
+        self.r.option_add("*TCombobox*Listbox.background", "#2a2c33")
+        self.r.option_add("*TCombobox*Listbox.foreground", self.COR_TEXTO)
+        self.r.option_add("*TCombobox*Listbox.selectBackground", "#4c8dff")
 
         f = ttk.Frame(self.r, padding=14)
         f.pack(fill="both")
@@ -1017,7 +1255,7 @@ class Janela:
             ).pack(side="left", padx=(8, 0))
         ttk.Label(
             self.opcoes,
-            text="Vale para jogos sem modo salvo. No modo PlayStation, SELECT vira o clique do touchpad.",
+            text="Vale para jogos sem modo salvo. No PlayStation, SELECT = clique do touchpad.",
             style="Fraco.TLabel", wraplength=470,
         ).pack(anchor="w")
 
@@ -1032,6 +1270,7 @@ class Janela:
             variable=self.var_iniciar, command=self._mudou_iniciar,
         ).pack(anchor="w", pady=(2, 0))
 
+        self.painel_extras = PainelExtras(self)
         self.lista_modos = ListaModos(self)
         self.listas = [
             ListaJogos(
@@ -1089,6 +1328,13 @@ class Janela:
         self.it["START"] = c.create_oval(245, 112, 265, 128, fill=ap, outline=ap, width=2)
         c.create_text(205, 138, text="select", fill="#9a9ca5", font=("Segoe UI", 7))
         c.create_text(255, 138, text="start", fill="#9a9ca5", font=("Segoe UI", 7))
+        # Botões extras: L4/R4 ao lado dos ombros; PL/PR (traseiros) nas pegadas.
+        for k, (x0, y0, x1, y1) in {
+            "L4": (40, 32, 82, 48), "R4": (378, 32, 420, 48),
+            "PL": (62, 212, 104, 228), "PR": (356, 212, 398, 228),
+        }.items():
+            self.it[k] = c.create_rectangle(x0, y0, x1, y1, fill=ap, outline=ap, width=2)
+            c.create_text((x0 + x1) / 2, (y0 + y1) / 2, text=k, fill=self.COR_TEXTO, font=("Segoe UI", 8))
 
     def _pintar(self, saida, destaque):
         c, ap = self.cv, self.COR_APAGADO
@@ -1105,6 +1351,9 @@ class Janela:
             clic = bts & BIT["LS" if lado == "L" else "RS"]
             c.itemconfigure(base, fill="#5a6070" if clic else "#24262c", outline=ap, width=2)
             c.itemconfigure(dot, fill="#c9ccd6" if (saida[bx] or saida[by]) else ap)
+        ext = saida.get("extras", ())
+        for k, _ in EXTRAS:
+            c.itemconfigure(self.it[k], fill="#9b6dff" if k in ext else ap, outline=ap, width=2)
         c.coords(self.lt_bar, 90, 8, 90 + 80 * saida["lt"], 24)
         c.coords(self.rt_bar, 290, 8, 290 + 80 * saida["rt"], 24)
         c.itemconfigure(self.lt_bar, state="normal" if saida["lt"] > 0.01 else "hidden")
@@ -1219,6 +1468,7 @@ class Janela:
                 self.txt_xinput += "  Vibração: o controle não aceita neste modo Bluetooth."
         self.lbl_xinput.configure(text=self.txt_xinput)
         self.lista_modos.atualizar()
+        self.painel_extras.atualizar()
         for lista in self.listas:
             lista.atualizar_botao(self.ultimo_jogo)
 

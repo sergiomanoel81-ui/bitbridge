@@ -53,6 +53,19 @@ Para esses, o BitBridge pode criar um **DualShock 4 virtual** em vez do Xbox:
 
 No modo PlayStation: A→✕, B→○, X→□, Y→△, LB/RB→L1/R1, LT/RT→L2/R2, START→Options e **SELECT→clique do touchpad** (que abre mapa/menus em jogos de PS).
 
+### Botões extras (PL, PR, L4, R4)
+
+O 8BitDo Ultimate 2 tem 2 botões **traseiros** (PL/PR) e 2 **ombros extras** (L4/R4). Na janela, em *Botões extras*:
+
+1. Clique em **Detectar** e aperte cada um quando o BitBridge pedir (o botão pisca no desenho; *Pular este* se não quiser usar). Depois disso eles **acendem no desenho** quando apertados.
+2. Escolha o que cada um faz:
+   - **Segurar + analógico direito = deslizar** (modo PlayStation): segurando o botão, cada empurrão do analógico direito desliza no touchpad pra aquele lado (a câmera fica parada); volte ao centro para deslizar de novo. **Só um toque**, sem mexer o analógico, desliza pra cima. Um botão cobre as 4 direções.
+   - **Deslizar no touchpad ↑ ↓ ← →** (modo PlayStation): o BitBridge "passa o dedo" no touchpad do DualShock virtual. No *Ghost of Tsushima*, deslizar pra cima chama o **vento guia**.
+   - **Clique do touchpad**, **botão PS / Xbox (meio)**;
+   - **Igual a** A, B, X, Y, LB, RB ou afundar os analógicos (vale nos dois modos).
+
+Padrão: PL = segurar + analógico, PR = deslizar ↓, L4 = deslizar ←, R4 = deslizar →.
+
 ### Não atrapalha a Steam
 
 - O controle de Xbox virtual **só existe enquanto o 8BitDo está conectado**. Controle desligado = nada aparece pra Steam nem pros jogos.
@@ -65,6 +78,7 @@ O ícone muda de cor conforme o estado:
 ## Recursos
 
 - Saída como **Xbox 360** ou **DualShock 4**, com troca automática por jogo
+- **Botões extras** (traseiros e L4/R4) com ação configurável, incluindo **deslizar no touchpad** do DualShock 4
 - Controle desenhado **ao vivo** mostrando exatamente o que o jogo recebe
 - **Mapa pronto** para o 8BitDo Ultimate 2 (vem da base pública [SDL_GameControllerDB](https://github.com/mdqinc/SDL_GameControllerDB)) — funciona sem calibrar
 - **Calibração guiada** para outros controles: o botão a apertar pisca no desenho
