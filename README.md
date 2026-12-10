@@ -39,6 +39,20 @@ graph LR
 3. Alimenta um **controle de Xbox 360 virtual** criado pelo driver **ViGEmBus** (via `vgamepad`).
 4. O jogo enxerga um controle de Xbox comum, como "jogador 1".
 
+### Modo PlayStation (DualShock 4)
+
+Alguns jogos **não leem controle de Xbox sozinhos**: dependem da Steam pra isso e só têm suporte próprio a controle de PlayStation. É o caso do *Ghost of Tsushima* (ele lê PlayStation pela `libScePad` e Xbox pelo *Steam Input*).
+
+Para esses, o BitBridge pode criar um **DualShock 4 virtual** em vez do Xbox:
+
+- **Atalho no controle:** se o controle não responder num jogo, **segure SELECT + START por 2 segundos**. O BitBridge troca Xbox ↔ PlayStation (1 bipe = Xbox, 2 bipes = PlayStation) e **lembra a escolha para aquele jogo**: nas próximas vezes já abre no modo certo, sozinho. Enquanto os dois botões estão apertados juntos, eles não vão pro jogo.
+- **Modo salvo por jogo:** a janela lista o que ficou salvo (já vem `ghostoftsushima.exe → PlayStation`), com *Trocar modo* e *Esquecer*.
+- **Modo geral:** o que vale para jogos sem modo salvo — na janela ou no menu do ícone perto do relógio.
+
+> Por que não detectar sozinho? Dá pra ver no executável quais tipos de controle o jogo *conhece*, mas não se ele vai *aceitar*: o Ghost of Tsushima tem código de XInput e mesmo assim desliga o XInput quando acha que a Steam vai cuidar do controle. Por isso a escolha é feita testando no jogo, com o atalho, e fica lembrada.
+
+No modo PlayStation: A→✕, B→○, X→□, Y→△, LB/RB→L1/R1, LT/RT→L2/R2, START→Options e **SELECT→clique do touchpad** (que abre mapa/menus em jogos de PS).
+
 ### Não atrapalha a Steam
 
 - O controle de Xbox virtual **só existe enquanto o 8BitDo está conectado**. Controle desligado = nada aparece pra Steam nem pros jogos.
@@ -50,6 +64,7 @@ O ícone muda de cor conforme o estado:
 
 ## Recursos
 
+- Saída como **Xbox 360** ou **DualShock 4**, com troca automática por jogo
 - Controle desenhado **ao vivo** mostrando exatamente o que o jogo recebe
 - **Mapa pronto** para o 8BitDo Ultimate 2 (vem da base pública [SDL_GameControllerDB](https://github.com/mdqinc/SDL_GameControllerDB)) — funciona sem calibrar
 - **Calibração guiada** para outros controles: o botão a apertar pisca no desenho

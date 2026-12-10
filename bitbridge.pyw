@@ -53,6 +53,16 @@ def log_erro(msg):
         fp.write(time.strftime("[%Y-%m-%d %H:%M:%S] ") + msg + "\n")
 
 
+def bipar(vezes):
+    """Bipes curtos (ouvidos até com o jogo em tela cheia): 1 = Xbox, 2 = PlayStation."""
+    def tocar():
+        import winsound
+        for i in range(vezes):
+            winsound.Beep(1200 if vezes == 2 else 800, 120)
+            time.sleep(0.08)
+    threading.Thread(target=tocar, daemon=True).start()
+
+
 # ===================================================================== Windows
 k32 = ctypes.WinDLL("kernel32", use_last_error=True)
 u32 = ctypes.WinDLL("user32", use_last_error=True)
@@ -152,8 +162,11 @@ except Exception:
 import vgamepad.win.virtual_gamepad as _vgw  # noqa: E402
 
 
-class PadVirtual(vg.VX360Gamepad):
-    """Xbox 360 virtual que pode ser removido do Windows na hora (fechar()).
+from vgamepad import api as _vapi  # noqa: E402
+
+
+class _Fechavel:
+    """Controle virtual que pode ser removido do Windows na hora (fechar()).
     Sem isso, o controle só sumia quando o Python resolvesse descartar o objeto."""
 
     _fechado = False
@@ -171,6 +184,87 @@ class PadVirtual(vg.VX360Gamepad):
     def __del__(self):
         if not self._fechado:
             super().__del__()
+
+
+class PadXbox(_Fechavel, vg.VX360Gamepad):
+    """Saída "Xbox 360": jogos que usam XInput / Windows.Gaming.Input."""
+
+    tipo = "xbox"
+
+    def enviar(self, out):
+        self.report.wButtons = out["botoes"]
+        self.left_trigger_float(out["lt"])
+        self.right_trigger_float(out["rt"])
+        self.left_joystick_float(out["lx"], out["ly"])
+        self.right_joystick_float(out["rx"], out["ry"])
+        self.update()
+
+
+def _byte(v):
+    """0..255 -> c_byte (com sinal), que é como o vgamepad declara o relatório do DS4."""
+    v = max(0, min(255, int(round(v))))
+    return v - 256 if v > 127 else v
+
+
+class PadDS4(_Fechavel, vg.VDS4Gamepad):
+    """Saída "PlayStation": DualShock 4 virtual, para jogos com suporte próprio a
+    controle de PlayStation (ex.: Ghost of Tsushima, que lê PS pela libScePad e
+    controles de Xbox pela Steam)."""
+
+    tipo = "ds4"
+    D = _vapi.DS4_BUTTONS
+    DE_XBOX = {  # botão do Xbox (chave do mapa) -> botão do DualShock 4
+        "A": D.DS4_BUTTON_CROSS, "B": D.DS4_BUTTON_CIRCLE,
+        "X": D.DS4_BUTTON_SQUARE, "Y": D.DS4_BUTTON_TRIANGLE,
+        "LB": D.DS4_BUTTON_SHOULDER_LEFT, "RB": D.DS4_BUTTON_SHOULDER_RIGHT,
+        "START": D.DS4_BUTTON_OPTIONS,
+        "LS": D.DS4_BUTTON_THUMB_LEFT, "RS": D.DS4_BUTTON_THUMB_RIGHT,
+    }
+    H = _vapi.DS4_DPAD_DIRECTIONS
+    HAT = {  # (direita-esquerda, baixo-cima) -> direção do D-pad
+        (0, 0): H.DS4_BUTTON_DPAD_NONE, (0, -1): H.DS4_BUTTON_DPAD_NORTH,
+        (1, -1): H.DS4_BUTTON_DPAD_NORTHEAST, (1, 0): H.DS4_BUTTON_DPAD_EAST,
+        (1, 1): H.DS4_BUTTON_DPAD_SOUTHEAST, (0, 1): H.DS4_BUTTON_DPAD_SOUTH,
+        (-1, 1): H.DS4_BUTTON_DPAD_SOUTHWEST, (-1, 0): H.DS4_BUTTON_DPAD_WEST,
+        (-1, -1): H.DS4_BUTTON_DPAD_NORTHWEST,
+    }
+
+    def enviar(self, out):
+        b = out["botoes"]
+        w = 0
+        for chave, bit_ds4 in self.DE_XBOX.items():
+            if b & BIT[chave]:
+                w |= int(bit_ds4)
+        if out["lt"] > 0.1:
+            w |= int(self.D.DS4_BUTTON_TRIGGER_LEFT)
+        if out["rt"] > 0.1:
+            w |= int(self.D.DS4_BUTTON_TRIGGER_RIGHT)
+        dx = (1 if b & BIT["RIGHT"] else 0) - (1 if b & BIT["LEFT"] else 0)
+        dy = (1 if b & BIT["DOWN"] else 0) - (1 if b & BIT["UP"] else 0)
+        w |= int(self.HAT[(dx, dy)])
+        r = _vapi.DS4_REPORT()
+        _vapi.DS4_REPORT_INIT(r)
+        r.wButtons = w
+        # SELECT vira clique do touchpad: no PS4 é o que abre mapa/menus (ex.: Ghost of Tsushima).
+        r.bSpecial = int(_vapi.DS4_SPECIAL_BUTTONS.DS4_SPECIAL_BUTTON_TOUCHPAD) if b & BIT["BACK"] else 0
+        r.bTriggerL = _byte(out["lt"] * 255)
+        r.bTriggerR = _byte(out["rt"] * 255)
+        # DS4: 0 = esquerda/cima, 255 = direita/baixo. No "out", Y positivo = cima.
+        r.bThumbLX = _byte(128 + out["lx"] * 127.5)
+        r.bThumbLY = _byte(128 - out["ly"] * 127.5)
+        r.bThumbRX = _byte(128 + out["rx"] * 127.5)
+        r.bThumbRY = _byte(128 - out["ry"] * 127.5)
+        self.update_from_report(r)
+
+    def reset(self):
+        self.enviar(dict(SAIDA_NEUTRA))
+
+    def update(self):
+        pass  # enviar() já manda o relatório completo
+
+
+SAIDAS = {"xbox": PadXbox, "ds4": PadDS4}
+NOME_SAIDA = {"xbox": "controle de Xbox", "ds4": "DualShock 4 (PlayStation)"}
 
 
 B = vg.XUSB_BUTTON
@@ -198,7 +292,13 @@ ITENS = [
     ("RY", "analógico DIREITO para BAIXO e solte", "eixo", None),
 ]
 BIT = {k: int(b) for k, _, t, b in ITENS if t == "botao"}
-CONF_PADRAO = {"zona_morta": 0.10, "vibracao": True, "excecoes": []}
+CONF_PADRAO = {
+    "zona_morta": 0.10, "vibracao": True, "excecoes": [], "saida": "xbox",
+    # Modo lembrado por jogo (exe -> "xbox" | "ds4"). Preenchido pelo atalho SELECT+START.
+    # Ghost of Tsushima: lê Xbox pela Steam e desliga o XInput sem ela; PlayStation ele lê sozinho.
+    "modo_por_jogo": {"ghostoftsushima.exe": "ds4"},
+}
+SEGURAR_ATALHO = 2.0  # segundos segurando SELECT + START para trocar o modo
 SAIDA_NEUTRA = {"botoes": 0, "lt": 0.0, "rt": 0.0, "lx": 0.0, "ly": 0.0, "rx": 0.0, "ry": 0.0}
 
 
@@ -246,7 +346,7 @@ def escolher_controle():
     for i in range(pygame.joystick.get_count()):
         j = pygame.joystick.Joystick(i)
         fabricante = j.get_guid()[8:12]  # no GUID do SDL, o fabricante fica aqui (little-endian)
-        if fabricante == "5e04":  # 0x045E = Microsoft (Xbox, inclusive o virtual)
+        if fabricante in ("5e04", "4c05"):  # Microsoft/Sony: inclusive os virtuais que esta ponte cria
             continue
         if fabricante == "c82d":  # 0x2DC8 = 8BitDo
             j.init()
@@ -270,10 +370,18 @@ class Ponte(threading.Thread):
         self.cancelar = threading.Event()
         self.mapa = carregar(ARQ_MAPA, None)
         self.conf = {**CONF_PADRAO, **carregar(ARQ_CONF, {})}
+        # Migra a lista antiga "jogos_ps" (versão anterior) para "modo_por_jogo".
+        self.conf["modo_por_jogo"] = dict(self.conf.get("modo_por_jogo") or {})
+        for e in self.conf.pop("jogos_ps", []) or []:
+            self.conf["modo_por_jogo"].setdefault(e.lower(), "ds4")
         self.pad = None
         self.j = None
         self.pausa_manual = False
         self.pausado_por = None  # exe da lista de exceções que está aberto
+        self.jogo_atual = None  # jogo em primeiro plano (ou com modo salvo) que está aberto
+        self.aviso = None  # texto para a janela mostrar como notificação
+        self._combo_desde = None
+        self._combo_feito = False
         # Estado publicado para a janela
         self.status = "Iniciando..."
         self.nome = ""
@@ -300,15 +408,62 @@ class Ponte(threading.Thread):
     def _vibracao(self, client, target, large_motor, small_motor, led_number, user_data):
         self.vib_pedida = (large_motor, small_motor)
 
+    def saida_efetiva(self):
+        """Modo salvo para o jogo aberto; sem jogo (ou sem modo salvo), o modo geral."""
+        salvo = self.conf["modo_por_jogo"].get(self.jogo_atual) if self.jogo_atual else None
+        return salvo or self.conf.get("saida", "xbox")
+
+    def _atualizar_jogo_atual(self, abertos):
+        """Jogo atual = último jogo que esteve em primeiro plano, enquanto ele estiver aberto.
+        Sem isso, um jogo com modo salvo já conta assim que o processo aparece (antes da janela)."""
+        fg = exe_em_primeiro_plano()
+        if fg and fg not in NAO_JOGOS:
+            self.jogo_atual = fg
+        elif self.jogo_atual and self.jogo_atual not in abertos:
+            self.jogo_atual = None
+        if self.jogo_atual is None:
+            self.jogo_atual = next((e for e in self.conf["modo_por_jogo"] if e in abertos), None)
+
+    def _checar_atalho(self, out):
+        """SELECT + START segurados juntos: troca Xbox <-> PlayStation (e lembra pro jogo).
+        Enquanto os dois estão apertados, nenhum dos dois vai pro jogo (não abre menus)."""
+        combo = BIT["BACK"] | BIT["START"]
+        if out["botoes"] & combo != combo:
+            self._combo_desde = None
+            self._combo_feito = False
+            return out
+        agora = time.time()
+        if self._combo_desde is None:
+            self._combo_desde = agora
+        if not self._combo_feito and agora - self._combo_desde >= SEGURAR_ATALHO:
+            self._combo_feito = True
+            self._trocar_modo()
+        out = dict(out)
+        out["botoes"] &= ~combo
+        return out
+
+    def _trocar_modo(self):
+        novo = "xbox" if self.saida_efetiva() == "ds4" else "ds4"
+        nome = "PlayStation (DualShock 4)" if novo == "ds4" else "Xbox 360"
+        if self.jogo_atual:
+            self.conf["modo_por_jogo"][self.jogo_atual] = novo
+            self.aviso = f"{self.jogo_atual}: agora {nome}. Fica salvo pra esse jogo."
+        else:
+            self.conf["saida"] = novo
+            self.aviso = f"Modo geral: agora {nome}."
+        salvar(ARQ_CONF, self.conf)
+        bipar(2 if novo == "ds4" else 1)
+
     def _ligar_pad(self):
         try:
-            self.pad = PadVirtual()
+            classe = SAIDAS.get(self.saida_efetiva(), PadXbox)
+            self.pad = classe()
             self.pad.register_notification(callback_function=self._vibracao)
             self.erro = None
         except Exception:
             log_erro(traceback.format_exc())
             self.pad = None
-            self.erro = "Não consegui criar o controle de Xbox virtual. O driver ViGEmBus está instalado?"
+            self.erro = "Não consegui criar o controle virtual. O driver ViGEmBus está instalado?"
 
     def _desligar_pad(self):
         if self.pad is not None:
@@ -382,14 +537,16 @@ class Ponte(threading.Thread):
     def _laco(self):
         vib_aplicada = (0, 0)
         ultimo = None
+        ultimo_envio = 0.0
         proxima_checagem = 0.0
         while not self.parar.is_set():
-            # A cada 2s: algum jogo da lista de exceções está aberto?
+            # A cada 1s: qual jogo está aberto? Algum da lista de exceções?
             if time.time() >= proxima_checagem:
-                proxima_checagem = time.time() + 2
+                proxima_checagem = time.time() + 1
+                abertos = processos_abertos()
                 exc = [e.lower() for e in self.conf.get("excecoes", [])]
-                abertos = processos_abertos() if exc else set()
                 self.pausado_por = next((e for e in exc if e in abertos), None)
+                self._atualizar_jogo_atual(abertos)
 
             if self.j is None:
                 self._desligar_pad()
@@ -407,6 +564,8 @@ class Ponte(threading.Thread):
                 continue
 
             deve_ligar = not (self.pausa_manual or self.pausado_por)
+            if self.pad is not None and self.pad.tipo != self.saida_efetiva():
+                self._desligar_pad()  # trocou Xbox <-> PlayStation: recria o controle virtual
             if deve_ligar and self.pad is None:
                 self._ligar_pad()
                 ultimo = None
@@ -423,14 +582,13 @@ class Ponte(threading.Thread):
             except (IndexError, KeyError, TypeError):
                 time.sleep(0.01)
                 continue
-            if out != ultimo:
-                p = self.pad
-                p.report.wButtons = out["botoes"]
-                p.left_trigger_float(out["lt"])
-                p.right_trigger_float(out["rt"])
-                p.left_joystick_float(out["lx"], out["ly"])
-                p.right_joystick_float(out["rx"], out["ry"])
-                p.update()
+            out = self._checar_atalho(out)
+            # O DualShock virtual não guarda o estado pra quem começa a ler depois
+            # (ex.: o jogo abrindo): reenvia a cada 100 ms mesmo sem mudança.
+            reenviar = self.pad.tipo == "ds4" and time.time() - ultimo_envio > 0.1
+            if out != ultimo or reenviar:
+                self.pad.enviar(out)
+                ultimo_envio = time.time()
                 ultimo = out
                 with self.lock:
                     self.saida = out
@@ -646,6 +804,126 @@ def imagem_icone(cor):
 
 
 # ===================================================================== janela
+class ListaJogos:
+    """Lista de executáveis guardada em conf[chave], com "Adicionar <último jogo>" e "Remover"."""
+
+    def __init__(self, janela, chave, titulo, texto_vazio):
+        self.jan = janela
+        self.chave = chave
+        self.texto_vazio = texto_vazio
+        pai = janela.opcoes
+        ttk.Label(pai, text=titulo, style="Secao.TLabel", wraplength=470).pack(anchor="w", pady=(12, 4))
+        f = ttk.Frame(pai)
+        f.pack(fill="x")
+        self.lst = tk.Listbox(
+            f, height=2, bg="#2a2c33", fg=janela.COR_TEXTO, selectbackground="#4c8dff",
+            highlightthickness=0, borderwidth=0, font=("Segoe UI", 10), activestyle="none",
+        )
+        self.lst.pack(side="left", fill="x", expand=True)
+        col = ttk.Frame(f)
+        col.pack(side="left", padx=(8, 0))
+        self.btn_add = ttk.Button(col, text="Adicionar último jogo", command=self.adicionar)
+        self.btn_add.pack(fill="x")
+        ttk.Button(col, text="Remover", command=self.remover).pack(fill="x", pady=(4, 0))
+        self.recarregar()
+
+    def itens(self):
+        return self.jan.p.conf.get(self.chave, [])
+
+    def recarregar(self):
+        self.lst.delete(0, "end")
+        for e in self.itens():
+            self.lst.insert("end", e)
+        if not self.itens():
+            self.lst.insert("end", self.texto_vazio)
+
+    def adicionar(self):
+        jogo = self.jan.ultimo_jogo
+        if jogo and jogo not in self.itens():
+            self.jan.p.conf[self.chave] = self.itens() + [jogo]
+            salvar(ARQ_CONF, self.jan.p.conf)
+            self.recarregar()
+
+    def remover(self):
+        sel = self.lst.curselection()
+        if not sel or not self.itens():
+            return
+        nome = self.lst.get(sel[0])
+        self.jan.p.conf[self.chave] = [e for e in self.itens() if e != nome]
+        salvar(ARQ_CONF, self.jan.p.conf)
+        self.recarregar()
+
+    def atualizar_botao(self, jogo):
+        self.btn_add.configure(
+            text=f"Adicionar {jogo}" if jogo else "Adicionar último jogo",
+            state="normal" if jogo and jogo not in self.itens() else "disabled",
+        )
+
+
+class ListaModos:
+    """Mostra conf["modo_por_jogo"] (exe -> modo), com "Trocar modo" e "Esquecer"."""
+
+    NOMES = {"xbox": "Xbox 360", "ds4": "PlayStation"}
+
+    def __init__(self, janela):
+        self.jan = janela
+        pai = janela.opcoes
+        ttk.Label(pai, text="Modo salvo por jogo:", style="Secao.TLabel").pack(anchor="w", pady=(12, 0))
+        ttk.Label(
+            pai,
+            text="No jogo, segure SELECT + START por 2 s para trocar Xbox ↔ PlayStation "
+                 "(1 bipe = Xbox, 2 bipes = PlayStation). Fica salvo para aquele jogo.",
+            style="Fraco.TLabel", wraplength=470,
+        ).pack(anchor="w", pady=(0, 4))
+        f = ttk.Frame(pai)
+        f.pack(fill="x")
+        self.lst = tk.Listbox(
+            f, height=3, bg="#2a2c33", fg=janela.COR_TEXTO, selectbackground="#4c8dff",
+            highlightthickness=0, borderwidth=0, font=("Segoe UI", 10), activestyle="none",
+        )
+        self.lst.pack(side="left", fill="x", expand=True)
+        col = ttk.Frame(f)
+        col.pack(side="left", padx=(8, 0))
+        ttk.Button(col, text="Trocar modo", command=self.trocar).pack(fill="x")
+        ttk.Button(col, text="Esquecer", command=self.esquecer).pack(fill="x", pady=(4, 0))
+        self.visto = None
+        self.recarregar()
+
+    def modos(self):
+        return self.jan.p.conf["modo_por_jogo"]
+
+    def recarregar(self):
+        self.visto = dict(self.modos())
+        self.lst.delete(0, "end")
+        self.exes = sorted(self.visto)
+        for e in self.exes:
+            self.lst.insert("end", f"{e}  →  {self.NOMES.get(self.visto[e], self.visto[e])}")
+        if not self.exes:
+            self.lst.insert("end", "(nenhum ainda — use o atalho no jogo)")
+
+    def atualizar(self):
+        if dict(self.modos()) != self.visto:  # mudou pelo atalho no controle
+            self.recarregar()
+
+    def _selecionado(self):
+        sel = self.lst.curselection()
+        return self.exes[sel[0]] if sel and self.exes else None
+
+    def trocar(self):
+        e = self._selecionado()
+        if e:
+            self.modos()[e] = "xbox" if self.modos()[e] == "ds4" else "ds4"
+            salvar(ARQ_CONF, self.jan.p.conf)
+            self.recarregar()
+
+    def esquecer(self):
+        e = self._selecionado()
+        if e:
+            self.modos().pop(e, None)
+            salvar(ARQ_CONF, self.jan.p.conf)
+            self.recarregar()
+
+
 class Janela:
     COR_FUNDO = "#1e1f24"
     COR_CORPO = "#2d2f36"
@@ -726,6 +1004,23 @@ class Janela:
         self.lbl_zm.pack(side="left")
         self._mudou_zm()
 
+        linha_saida = ttk.Frame(self.opcoes)
+        linha_saida.pack(fill="x", pady=(8, 0))
+        ttk.Label(linha_saida, text="Modo geral:").pack(side="left")
+        self.var_saida = tk.StringVar(value=self.p.conf.get("saida", "xbox"))
+        st = ttk.Style()
+        st.configure("TRadiobutton", background=self.COR_FUNDO, foreground=self.COR_TEXTO, font=("Segoe UI", 10))
+        st.map("TRadiobutton", background=[("active", self.COR_FUNDO)])
+        for valor, texto in (("xbox", "Xbox 360"), ("ds4", "PlayStation (DualShock 4)")):
+            ttk.Radiobutton(
+                linha_saida, text=texto, value=valor, variable=self.var_saida, command=self._mudou_saida,
+            ).pack(side="left", padx=(8, 0))
+        ttk.Label(
+            self.opcoes,
+            text="Vale para jogos sem modo salvo. No modo PlayStation, SELECT vira o clique do touchpad.",
+            style="Fraco.TLabel", wraplength=470,
+        ).pack(anchor="w")
+
         self.var_vib = tk.BooleanVar(value=self.p.conf["vibracao"])
         ttk.Checkbutton(
             self.opcoes, text="Repassar vibração do jogo para o controle", variable=self.var_vib,
@@ -737,24 +1032,13 @@ class Janela:
             variable=self.var_iniciar, command=self._mudou_iniciar,
         ).pack(anchor="w", pady=(2, 0))
 
-        # Exceções: jogos em que a Steam já cuida do controle
-        ttk.Label(
-            self.opcoes, text="Jogos em que a ponte se desliga sozinha (a Steam cuida do controle):",
-            style="Secao.TLabel",
-        ).pack(anchor="w", pady=(12, 4))
-        exc = ttk.Frame(self.opcoes)
-        exc.pack(fill="x")
-        self.lst = tk.Listbox(
-            exc, height=3, bg="#2a2c33", fg=self.COR_TEXTO, selectbackground="#4c8dff",
-            highlightthickness=0, borderwidth=0, font=("Segoe UI", 10), activestyle="none",
-        )
-        self.lst.pack(side="left", fill="x", expand=True)
-        col = ttk.Frame(exc)
-        col.pack(side="left", padx=(8, 0))
-        self.btn_add = ttk.Button(col, text="Adicionar último jogo", command=self._add_excecao)
-        self.btn_add.pack(fill="x")
-        ttk.Button(col, text="Remover", command=self._remover_excecao).pack(fill="x", pady=(4, 0))
-        self._recarregar_lista()
+        self.lista_modos = ListaModos(self)
+        self.listas = [
+            ListaJogos(
+                self, "excecoes", "Jogos em que a ponte se desliga sozinha (a Steam cuida do controle):",
+                "(nenhum — a ponte fica ligada em todos os jogos)",
+            ),
+        ]
 
         rod = ttk.Frame(self.opcoes)
         rod.pack(fill="x", pady=(12, 0))
@@ -841,6 +1125,15 @@ class Janela:
             pystray.MenuItem("Abrir janela", lambda i, it: self.pedido_mostrar.set(), default=True),
             pystray.MenuItem(lambda it: "Retomar ponte" if p.pausa_manual else "Pausar ponte", alternar_pausa),
             pystray.Menu.SEPARATOR,
+            pystray.MenuItem(
+                "Modo Xbox 360", lambda i, it: self._definir_saida("xbox"),
+                checked=lambda it: p.conf.get("saida", "xbox") == "xbox", radio=True,
+            ),
+            pystray.MenuItem(
+                "Modo PlayStation (DualShock 4)", lambda i, it: self._definir_saida("ds4"),
+                checked=lambda it: p.conf.get("saida", "xbox") == "ds4", radio=True,
+            ),
+            pystray.Menu.SEPARATOR,
             pystray.MenuItem("Sair", lambda i, it: self.pedido_sair.set()),
         )
         self.icone = pystray.Icon("bitbridge", imagem_icone(CORES_ESTADO["sem_controle"]), "BitBridge Daemon", menu)
@@ -864,7 +1157,10 @@ class Janela:
             if p.pausa_manual:
                 return "● Pausada por você (ícone perto do relógio → Retomar)"
             return f"● Pausada — {p.pausado_por} está aberto (a Steam cuida do controle)"
-        return f"● Ativa — 8BitDo ({p.nome}) → controle de Xbox"
+        salvo = p.conf["modo_por_jogo"].get(p.jogo_atual) if p.jogo_atual else None
+        if salvo:
+            return f"● Ativa — 8BitDo → {NOME_SAIDA[salvo]} (salvo para {p.jogo_atual})"
+        return f"● Ativa — 8BitDo ({p.nome}) → {NOME_SAIDA.get(p.conf.get('saida', 'xbox'))}"
 
     # ------------------------------------------------------------ ciclo
     def atualizar(self):
@@ -875,6 +1171,12 @@ class Janela:
         if self.pedido_mostrar.is_set():
             self.pedido_mostrar.clear()
             self.mostrar()
+        if p.aviso:  # trocou o modo pelo atalho no controle
+            aviso, p.aviso = p.aviso, None
+            try:
+                self.icone.notify(aviso, "BitBridge")
+            except Exception:
+                pass
 
         estado = p.estado()
         texto = self._texto_estado()
@@ -899,24 +1201,26 @@ class Janela:
 
         self.piscar = int(time.time() * 3) % 2 == 0
         self.lbl_status.configure(text=texto)
+        if self.var_saida.get() != p.conf.get("saida", "xbox"):
+            self.var_saida.set(p.conf.get("saida", "xbox"))  # mudou pelo menu do ícone
         if time.time() - self.ultimo_xinput > 1:
             self.ultimo_xinput = time.time()
-            if p.pad is not None:
+            if p.pad is not None and p.pad.tipo == "ds4":
+                self.txt_xinput = "DualShock 4 virtual ligado: jogos com suporte a controle de PlayStation veem ele."
+            elif p.pad is not None:
                 sl = slots_xinput()
                 self.txt_xinput = (
                     f"O Windows/jogo vê o controle de Xbox como jogador {sl[0]}." if sl
                     else "O controle de Xbox ainda não apareceu no Windows."
                 )
             else:
-                self.txt_xinput = "Controle de Xbox virtual desligado (não aparece pra Steam nem pros jogos)."
+                self.txt_xinput = "Controle virtual desligado (não aparece pra Steam nem pros jogos)."
             if p.vib_suportada is False and p.conf.get("vibracao"):
                 self.txt_xinput += "  Vibração: o controle não aceita neste modo Bluetooth."
         self.lbl_xinput.configure(text=self.txt_xinput)
-        jogo = self.ultimo_jogo
-        self.btn_add.configure(
-            text=f"Adicionar {jogo}" if jogo else "Adicionar último jogo",
-            state="normal" if jogo and jogo not in p.conf["excecoes"] else "disabled",
-        )
+        self.lista_modos.atualizar()
+        for lista in self.listas:
+            lista.atualizar_botao(self.ultimo_jogo)
 
         cal = p.calibrando
         if cal:
@@ -953,6 +1257,15 @@ class Janela:
         self.p.conf["vibracao"] = bool(self.var_vib.get())
         salvar(ARQ_CONF, self.p.conf)
 
+    def _mudou_saida(self):
+        self._definir_saida(self.var_saida.get())
+
+    def _definir_saida(self, valor):
+        # Pode vir do menu do ícone (outra thread): só mexe na config; a janela
+        # sincroniza o botão de opção no próximo ciclo de atualizar().
+        self.p.conf["saida"] = valor
+        salvar(ARQ_CONF, self.p.conf)
+
     def _mudou_iniciar(self):
         try:
             iniciar_com_windows(bool(self.var_iniciar.get()))
@@ -960,29 +1273,6 @@ class Janela:
             log_erro(traceback.format_exc())
             messagebox.showerror("BitBridge", f"Não consegui mudar a inicialização. Detalhes em {ARQ_LOG}")
         self.var_iniciar.set(os.path.exists(ATALHO_INICIAR))
-
-    def _recarregar_lista(self):
-        self.lst.delete(0, "end")
-        for e in self.p.conf["excecoes"]:
-            self.lst.insert("end", e)
-        if not self.p.conf["excecoes"]:
-            self.lst.insert("end", "(nenhum — a ponte fica ligada em todos os jogos)")
-
-    def _add_excecao(self):
-        jogo = self.ultimo_jogo
-        if jogo and jogo not in self.p.conf["excecoes"]:
-            self.p.conf["excecoes"] = self.p.conf["excecoes"] + [jogo]
-            salvar(ARQ_CONF, self.p.conf)
-            self._recarregar_lista()
-
-    def _remover_excecao(self):
-        sel = self.lst.curselection()
-        if not sel or not self.p.conf["excecoes"]:
-            return
-        nome = self.lst.get(sel[0])
-        self.p.conf["excecoes"] = [e for e in self.p.conf["excecoes"] if e != nome]
-        salvar(ARQ_CONF, self.p.conf)
-        self._recarregar_lista()
 
     def mostrar(self):
         self.r.deiconify()
